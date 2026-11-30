@@ -266,20 +266,23 @@ internal fun SettingsScreen(
         }
 
         if (section == SettingsDestination.CONNECTION) {
-            SettingCard("Connection backend") {
-                val active = ConnectionBackend.active
-                Text("Active: ${active.title}")
-                ConnectionBackend.entries.forEach { backend ->
-                    androidx.compose.material3.FilterChip(
-                        selected = (pendingBackend ?: active) == backend,
-                        onClick = { onBackendChoice(backend) },
-                        enabled = !methodLocked,
-                        label = { Text(backend.title) },
-                    )
-                }
-                if (pendingBackend != null) {
-                    Text("To switch to ${pendingBackend.title}, tap Quit, then reopen VREC. Setup and recording stay on the current backend until safe shutdown completes.")
-                }
+            val active = ConnectionBackend.active
+            Text("Connection selection", style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold)
+            ConnectionMethodCard(
+                selected = pendingBackend ?: active,
+                onSelect = onBackendChoice,
+                enabled = !methodLocked,
+            )
+            Text("Active: ${active.title}", style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (methodLocked) {
+                Text("Connection selection is unavailable during recording.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            if (pendingBackend != null) {
+                Text("To switch to ${pendingBackend.title}, tap Quit, then reopen VREC. Setup and recording stay on the current backend until safe shutdown completes.")
             }
             if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
                 ShizukuSettingsPage()
