@@ -2,19 +2,25 @@ package com.vrec.app.experimental.adb
 
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
 import com.vrec.app.Log
+import com.vrec.app.experimental.daemon.AdbPrivilegedApiHelper
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
 import rikka.shizuku.Shizuku
 
 /** Process-owned so leaving a screen or rotating cannot lose the permission continuation. */
 internal object ShizukuPermissionSetup {
     private val attempt = ShizukuPermissionAttempt()
-    private var continuedThisGrant = false
+    private val callbacks = Handler(Looper.getMainLooper())
+    private var continuedBinder: IBinder? = null
     private var resultListener: Shizuku.OnRequestPermissionResultListener? = null
     private val binderDead = Shizuku.OnBinderDeadListener { cancel() }
 
     private fun isCurrent(app: Context): Boolean =
-        !AdbLifecycle.quitting && !AdbUserChoices.manuallyStopped(app) &&
+        !AdbLifecycle.quitting && !AdbPrivilegedApiHelper.startsPaused &&
+            !AdbUserChoices.manuallyStopped(app) &&
             !ConnectionBackend.needsInitialChoice(app) &&
             ConnectionBackend.active == ConnectionBackend.SHIZUKU
 
@@ -28,12 +34,16 @@ internal object ShizukuPermissionSetup {
         if (ShizukuHostAdapter.hasShellAccess()) {
             continueSetup(app)
         } else {
-            continuedThisGrant = false
+            continuedBinder = null
         }
     }
 
     private fun continueSetup(app: Context) {
-        if (!continuedThisGrant && AdbForegroundSetup.begin(app, allowShizukuReplacement = false)) continuedThisGrant = true
+        // A new server Binder may arrive while the app is on another screen.
+        val binder = Shizuku.getBinder() ?: return
+        if (continuedBinder !== binder && AdbForegroundSetup.begin(app, allowShizukuReplacement = false)) {
+            continuedBinder = binder
+        }
     }
 
     @Synchronized fun request(context: Context) {
@@ -45,14 +55,14 @@ internal object ShizukuPermissionSetup {
             return
         }
         val code = attempt.begin() ?: return
-        continuedThisGrant = false
+        continuedBinder = null
         val listener = Shizuku.OnRequestPermissionResultListener { requestCode, result ->
             onResult(app, requestCode, result)
         }
         resultListener = listener
         try {
-            Shizuku.addRequestPermissionResultListener(listener)
-            Shizuku.addBinderDeadListener(binderDead)
+            Shizuku.addRequestPermissionResultListener(listener, callbacks)
+            Shizuku.addBinderDeadListener(binderDead, callbacks)
             Shizuku.requestPermission(code)
         } catch (error: Exception) {
             cancel()
@@ -74,7 +84,7 @@ internal object ShizukuPermissionSetup {
     }
 
     @Synchronized fun cancel() {
-        continuedThisGrant = false
+        continuedBinder = null
         clearRequest()
     }
 

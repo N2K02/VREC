@@ -24,6 +24,8 @@ object AdbPrivilegedApiHelper {
     private val lock = Mutex()
     private val shutdownGate = RecorderStartShutdownGate(lock)
 
+    internal val startsPaused: Boolean get() = shutdownGate.paused
+
     suspend fun pauseStartsForShutdown() = shutdownGate.pauseAndDrain()
 
     fun resumeStarts() = shutdownGate.resume()

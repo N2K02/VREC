@@ -49,7 +49,7 @@ class ShizukuPermissionAttemptTest {
         assertTrue(read("MainActivity.kt").contains("ShizukuPermissionSetup.request(context)"))
         assertTrue(read("ui/ShizukuSettingsPage.kt").contains("ShizukuPermissionSetup.request(context)"))
         val setup = read("experimental/adb/ShizukuPermissionSetup.kt")
-        assertTrue(setup.indexOf("Shizuku.addRequestPermissionResultListener(listener)") in
+        assertTrue(setup.indexOf("Shizuku.addRequestPermissionResultListener(listener, callbacks)") in
             0 until setup.indexOf("Shizuku.requestPermission(code)"))
         assertTrue(setup.substringAfter("private fun onResult").contains("continueSetup(app)"))
         assertTrue(setup.contains("AdbForegroundSetup.begin(app, allowShizukuReplacement = false)"))
@@ -72,6 +72,17 @@ class ShizukuPermissionAttemptTest {
             .substringAfter("fun connectShizuku").substringBefore("fun finishVerifiedAdbSetup")
         assertTrue(recorder.contains("startHelperTyped(app, manualRepair = manualRepair)"))
         assertFalse(recorder.contains("Prefs.setRecordingEnabled"))
+    }
+
+    @Test fun serverRestartReopensContinuationButQuitPreventsQueuing() {
+        val setup = read("experimental/adb/ShizukuPermissionSetup.kt")
+        assertTrue(setup.contains("!AdbPrivilegedApiHelper.startsPaused"))
+        assertTrue(setup.contains("val binder = Shizuku.getBinder() ?: return"))
+        assertTrue(setup.contains("if (continuedBinder !== binder && AdbForegroundSetup.begin"))
+        assertTrue(setup.contains("Shizuku.addBinderDeadListener(binderDead, callbacks)"))
+        val status = read("ui/ShizukuStatus.kt")
+        assertTrue(status.contains("if (resumeSetup) ShizukuPermissionSetup.resumeAuthorizedSetup(context)"))
+        assertTrue(read("ui/ShizukuSettingsPage.kt").contains("rememberShizukuStatus(resumeSetup = true"))
     }
 
     @Test fun unbindingUsesShizukuDestroyProtocolAndValidatesShellCaller() {

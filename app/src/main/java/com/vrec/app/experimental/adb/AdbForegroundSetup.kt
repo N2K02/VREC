@@ -45,7 +45,7 @@ object AdbForegroundSetup {
                 throw cancelled
             } catch (failure: Exception) {
                 LocalAdbMiddleware.lastSetupFailed.value = true
-                LocalAdbMiddleware.message.value = "ADB setup failed: " +
+                LocalAdbMiddleware.message.value = "${ConnectionBackend.active.title} setup failed: " +
                     (failure.message ?: "unexpected error") + ". Check Diagnostics and retry."
                 lastOutcome.value = Outcome.USER_ACTION_REQUIRED
             } finally {
