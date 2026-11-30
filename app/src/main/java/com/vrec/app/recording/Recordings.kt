@@ -9,6 +9,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.flow.update
 
 enum class CallDirection { INCOMING, OUTGOING, VOIP, UNKNOWN }
 
@@ -68,9 +69,11 @@ data class Recording(
     val phoneNumbers: List<String> = emptyList(),
     /** Observed call title changes, not a guessed contact/participant list. */
     val callNameHistory: List<String> = emptyList(),
+    // Captured when read off the main thread. Rendering and sorting must not stat files.
+    val sizeBytes: Long = file.length(),
+    val modifiedAt: Long = file.lastModified(),
 ) {
     val latestCallName: String? get() = callNameHistory.lastOrNull() ?: originalCallerName
-    val sizeBytes: Long get() = file.length()
     val displayName: String get() = latestCallName?.takeIf { it.isNotBlank() }
         ?: contactName?.takeIf { it.isNotBlank() }
         ?: peer?.takeIf { it.isNotBlank() }
@@ -87,14 +90,16 @@ object RecordingStore {
     val revision = kotlinx.coroutines.flow.MutableStateFlow(0L)
 
     fun notifySaved() {
-        revision.value = revision.value + 1L
+        revision.update { it + 1L }
     }
 
-    private val stamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+    private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
     private val metadataLock = Any()
 
-    fun dir(context: Context): File =
-        File(context.getExternalFilesDir(null), "recordings").apply { mkdirs() }
+    private fun recordingsPath(context: Context): File =
+        File(context.getExternalFilesDir(null), "recordings")
+
+    fun dir(context: Context): File = recordingsPath(context).apply { mkdirs() }
 
     fun newFile(context: Context, direction: CallDirection = CallDirection.UNKNOWN, peer: String? = null): File {
         val tag = when (direction) {
@@ -104,7 +109,7 @@ object RecordingStore {
             CallDirection.UNKNOWN -> null
         }
         val who = peer?.replace(Regex("[^A-Za-z0-9+._-]+"), "_")?.trim('_')?.take(40)?.takeIf { it.isNotBlank() }
-        val name = listOfNotNull(stamp.format(Date()), tag, who).joinToString("_")
+        val name = listOfNotNull(stamp().format(Date()), tag, who).joinToString("_")
         var file = File(dir(context), "$name.m4a")
         var suffix = 1
         while (file.exists()) file = File(dir(context), "${name}_${suffix++}.m4a")
@@ -138,7 +143,7 @@ object RecordingStore {
         phoneNumbers: List<String> = emptyList(),
         callNameHistory: List<String> = emptyList(),
     ): Boolean {
-        val started = startedAtOverride ?: runCatching { stamp.parse(file.name.take(15))?.time }.getOrNull()
+        val started = startedAtOverride ?: runCatching { stamp().parse(file.name.take(15))?.time }.getOrNull()
             ?: file.lastModified().takeIf { it > 0 }
             ?: System.currentTimeMillis()
         val json = JSONObject()
@@ -194,6 +199,7 @@ object RecordingStore {
         carrier: String? = recording.carrier,
         callFlowDirection: String? = recording.callFlowDirection,
     ): Boolean = synchronized(metadataLock) {
+        if (!matchesAudioSnapshot(recording)) return@synchronized false
         val json = readJson(recording.file) ?: JSONObject()
             .put("startedAt", recording.startedAt)
             .put("direction", recording.direction.name)
@@ -218,7 +224,33 @@ object RecordingStore {
         writeJsonAtomic(recording.file, json)
     }
 
+    // Call history enrichment must not write a stale snapshot over a recent edit.
+    internal fun enrichUnchangedDetails(
+        recording: Recording,
+        contactName: String? = recording.contactName,
+        phoneNumber: String? = recording.phoneNumber,
+        callFlowDirection: String? = recording.callFlowDirection,
+    ): Boolean = synchronized(metadataLock) {
+        if (!matchesAudioSnapshot(recording) || read(recording.file) != recording)
+            return@synchronized false
+        updateDetails(recording, recording.notes, recording.favorite,
+            contactName = contactName, phoneNumber = phoneNumber, callFlowDirection = callFlowDirection)
+    }
+
+    internal fun updateFavorite(recording: Recording, favorite: Boolean): Boolean = synchronized(metadataLock) {
+        if (!matchesAudioSnapshot(recording)) return@synchronized false
+        val latest = read(recording.file)
+        updateDetails(latest, latest.notes, favorite)
+    }
+
+    internal fun updateContact(recording: Recording, name: String?, number: String?): Boolean = synchronized(metadataLock) {
+        if (!matchesAudioSnapshot(recording)) return@synchronized false
+        val latest = read(recording.file)
+        updateDetails(latest, latest.notes, latest.favorite, contactName = name, phoneNumber = number)
+    }
+
     fun addPhoneNumbers(recording: Recording, numbers: List<String>): Boolean = synchronized(metadataLock) {
+        if (!matchesAudioSnapshot(recording)) return@synchronized false
         val json = readJson(recording.file) ?: return@synchronized false
         val old = json.optJSONArray("phoneNumbers")?.let { a ->
             (0 until a.length()).map { a.optString(it) }
@@ -231,6 +263,7 @@ object RecordingStore {
     }
 
     fun addBookmark(recording: Recording, positionMs: Long): Boolean = synchronized(metadataLock) {
+        if (!matchesAudioSnapshot(recording)) return@synchronized false
         val json = readJson(recording.file) ?: return@synchronized false
         val old = json.optJSONArray("bookmarksMs") ?: JSONArray()
         if ((0 until old.length()).none { kotlin.math.abs(old.optLong(it) - positionMs) < 1500 }) {
@@ -241,7 +274,7 @@ object RecordingStore {
     }
 
     fun list(context: Context): List<Recording> =
-        dir(context).listFiles { f -> f.isFile && (f.name.endsWith(".m4a", ignoreCase = true) || f.name.endsWith(".ogg", ignoreCase = true)) }
+        recordingsPath(context).listFiles { f -> f.isFile && (f.name.endsWith(".m4a", ignoreCase = true) || f.name.endsWith(".ogg", ignoreCase = true)) }
             ?.map { read(it) }
             ?.sortedByDescending { it.startedAt }
             ?: emptyList()
@@ -260,25 +293,29 @@ object RecordingStore {
         val days = savedDays(context)
         if (days == 0) return 0
         return list(context).count { item ->
-            RecordingRetentionPolicy.savedEligible(item.startedAt, item.favorite, days, nowMs) &&
-                moveToTrash(context, item)
+            if (!RecordingRetentionPolicy.savedEligible(item.startedAt, item.favorite, days, nowMs)) {
+                false
+            } else synchronized(metadataLock) {
+                if (!matchesAudioSnapshot(item)) return@synchronized false
+                val current = read(item.file)
+                RecordingRetentionPolicy.savedEligible(current.startedAt, current.favorite, days, nowMs) &&
+                    moveToTrash(context, current)
+            }
         }
     }
 
-    private fun trashDir(context: Context): File =
-        File(dir(context), ".trash").apply { mkdirs() }
+    private fun trashDir(context: Context): File = File(recordingsPath(context), ".trash")
 
-    fun trashed(context: Context): List<Recording> {
-        purgeTrash(context)
-        return trashDir(context).listFiles { f ->
-            f.isFile && (f.name.endsWith(".m4a", true) || f.name.endsWith(".ogg", true))
-        }?.map(::read)?.sortedByDescending { it.file.lastModified() } ?: emptyList()
-    }
+    /** Query only. Retention purges explicitly on resume, via the worker, or through Settings. */
+    fun trashed(context: Context): List<Recording> =
+        trashDir(context).listFiles(::isAudioFile)
+            ?.map(::read)?.sortedByDescending { it.modifiedAt } ?: emptyList()
 
     /** Move audio and sidecar together; if sidecar move fails, restore the audio. */
     fun moveToTrash(context: Context, recording: Recording): Boolean = synchronized(metadataLock) {
         val source = recording.file
-        if (!source.exists()) return@synchronized false
+        if (!isIn(source, recordingsPath(context)) || !matchesAudioSnapshot(recording))
+            return@synchronized false
         val dest = File(trashDir(context), source.name)
         if (!runCatching { RecordingTrashFiles.move(source, dest) }.getOrDefault(false))
             return@synchronized false
@@ -289,32 +326,58 @@ object RecordingStore {
 
     fun restore(context: Context, recording: Recording): Boolean = synchronized(metadataLock) {
         val source = recording.file
-        if (source.parentFile?.canonicalFile != trashDir(context).canonicalFile) return@synchronized false
-        val dest = File(dir(context), source.name)
+        if (!isIn(source, trashDir(context)) || !matchesAudioSnapshot(recording))
+            return@synchronized false
+        val dest = File(recordingsPath(context), source.name)
         if (!runCatching { RecordingTrashFiles.move(source, dest) }.getOrDefault(false))
             return@synchronized false
         notifySaved()
         true
     }
 
-    fun purgeTrash(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        trashDir(context).listFiles { f ->
-            f.isFile && (f.name.endsWith(".ogg", true) || f.name.endsWith(".m4a", true))
-        }?.forEach { audio ->
-            if (RecordingRetentionPolicy.trashExpired(audio.lastModified(), trashDays(context), nowMs)) {
-                delete(read(audio))
-            }
-        }
+    /** A permanent-delete confirmation refers only to one matching trash snapshot. */
+    fun deleteTrashed(context: Context, recording: Recording): Boolean = synchronized(metadataLock) {
+        if (!isIn(recording.file, trashDir(context)) || !matchesAudioSnapshot(recording))
+            return@synchronized false
+        deleteAudio(recording.file).also { notifySaved() }
     }
 
-    /** Keep the metadata if audio deletion fails; report partial deletion. */
-    fun delete(recording: Recording): Boolean {
-        val audioDeleted = !recording.file.exists() || recording.file.delete()
+    fun purgeTrash(context: Context, nowMs: Long = System.currentTimeMillis()) {
+        val days = trashDays(context)
+        var changed = false
+        val directory = trashDir(context)
+        directory.listFiles(::isAudioFile)?.forEach { audio ->
+            synchronized(metadataLock) {
+                if (isAudioFile(audio) && isIn(audio, directory) &&
+                    RecordingRetentionPolicy.trashExpired(audio.lastModified(), days, nowMs)) {
+                    deleteAudio(audio)
+                    changed = changed || !audio.exists()
+                }
+            }
+        }
+        if (changed) notifySaved()
+    }
+
+    private fun isAudioFile(file: File): Boolean =
+        file.isFile && (file.extension.equals("ogg", true) || file.extension.equals("m4a", true))
+
+    private fun isIn(file: File, dir: File): Boolean = runCatching {
+        file.parentFile?.canonicalFile == dir.canonicalFile &&
+            file.canonicalFile.parentFile == dir.canonicalFile
+    }.getOrDefault(false)
+
+    private fun matchesAudioSnapshot(recording: Recording): Boolean =
+        isAudioFile(recording.file) && recording.file.length() == recording.sizeBytes &&
+            recording.file.lastModified() == recording.modifiedAt
+
+    /** Keep the metadata if audio deletion fails; report partial deletion. Call under metadataLock. */
+    private fun deleteAudio(file: File): Boolean {
+        val audioDeleted = !file.exists() || file.delete()
         if (!audioDeleted) {
             Log.w("Recording deletion failed: audio is still present")
             return false
         }
-        val metadata = sidecar(recording.file)
+        val metadata = sidecar(file)
         val metadataDeleted = runCatching {
             // Also removes AtomicFile's .new/.bak recovery files.
             AtomicFile(metadata).delete()
@@ -364,6 +427,8 @@ object RecordingStore {
         readJson(file)?.optInt("schemaVersion", 0) == 3
 
     private fun read(file: File): Recording {
+        val modifiedAt = file.lastModified()
+        val sizeBytes = file.length()
         val meta = readJson(file)
         // Our own yyyyMMdd_HHmmss_(IN|OUT|VOIP) filename is reliable for the
         // recorded start time and direction even before JSON sidecars existed.
@@ -388,7 +453,7 @@ object RecordingStore {
         return Recording(
             file = file,
             startedAt = meta?.optLong("startedAt")?.takeIf { it > 0 }
-                ?: filenameStartedAt ?: file.lastModified(),
+                ?: filenameStartedAt ?: modifiedAt,
             direction = if (meta == null) filenameDirection else
                 runCatching { CallDirection.valueOf(meta.optString("direction")) }
                     .getOrDefault(CallDirection.UNKNOWN),
@@ -431,6 +496,8 @@ object RecordingStore {
                 meta?.optJSONArray("phoneNumbers")?.let { a ->
                     (0 until a.length()).map { a.optString(it) }
                 }.orEmpty(), listOfNotNull(phone)),
+            sizeBytes = sizeBytes,
+            modifiedAt = modifiedAt,
             callMediaType = meta?.optString("callMediaType")
                 ?.takeIf { it == "VIDEO" || it == "VOICE" },
         )

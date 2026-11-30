@@ -46,9 +46,9 @@ class RecordingIntegrityContractTest {
         assertTrue(notice.contains("val warning = MutableStateFlow<String?>(null)"))
         assertTrue(home.contains("RecordingFailureNotice.warning.collectAsState()"))
         assertTrue(service.contains("RecordingFailureNotice.warn(context"))
-        assertTrue(store.contains("fun delete(recording: Recording): Boolean"))
+        assertTrue(store.contains("fun deleteTrashed(context: Context, recording: Recording): Boolean"))
         assertTrue(list.contains("Could not save details"))
-        assertTrue(list.contains("recording(s) could not be fully deleted"))
+        assertTrue(list.contains("recording(s) could not be moved to Recently Deleted"))
     }
     @Test fun whatsappVideoAndContactMetadataSurviveImportAndReload() {
         val daemon = source("app/src/main/java/com/vrec/app/experimental/daemon/ExperimentalCaptureDaemon.kt")

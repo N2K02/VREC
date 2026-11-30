@@ -13,3 +13,10 @@ The same APK supports **ADB** and **Shizuku**. These are two ways of authorizing
 - Attempt a switch during an active call and while the old helper cannot confirm shutdown. Ensure neither changes the backend. Complete a safe Quit and switch back; verify previously paired ADB still works.
 - Rotate the phone or recreate the activity after choosing a different backend in Settings but before Quit. Verify the pending choice remains visible and does not take effect until safe Quit and reopen.
 - Upgrade from each prior track, including Shizuku with leftover ADB pairing flags. Verify the chooser still appears once, prior recordings and credentials are retained, and no backend starts before the user confirms. Verify compatibility before moving existing download or updater channels. This change does not retarget either channel.
+
+## Home, Connection and library checks
+
+- VREC uses Home and Settings, with Quit next to Settings. Recordings opens from Home. Confirm Settings subpages have one title and return to the correct parent, including Connection → Test recording and Settings → Backup & restore.
+- On either backend, enable recording, open **Settings → Connection → Test recording**, then begin a test. Make one short, consensual cellular call and check the saved audio afterward. Open the exact result in Recordings and listen to both sides. Repeat with recording off, with no new call, and with two saved calls in the window; the guide must not select an older or ambiguous result. The guide does not dial, change recording settings, or consult call history.
+- In Recordings, select an item, then change the search or filter. Delete selected must act only on the visible, explicitly confirmed items. Verify Cancel does nothing, and Recently Deleted can restore the exact item with its metadata.
+- Save an encrypted backup to a local folder from **Settings → Backup & restore**. Restore into a test library; verify audio, notes and bookmarks and that existing files are not replaced. Try the wrong passphrase and a damaged file; neither should import recordings. Keep the passphrase separately; VREC cannot recover it.

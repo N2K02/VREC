@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The first-time ADB setup action lives on Home, not in a diagnostics wizard. */
+/** Home routes to one Connection page with full ADB setup. */
 class AdbHomeNavigationContractTest {
     private fun read(path: String): String =
         listOf(File(path), File("../$path")).firstOrNull { it.isFile }?.readText()
@@ -22,12 +22,12 @@ class AdbHomeNavigationContractTest {
         assertFalse(settings.contains("SettingCard(\"Enhanced SIM capture source\")"))
     }
 
-    @Test fun homeHoldsSoleSetupButtonAndExpandableDirections() {
+    @Test fun homeRoutesToConnectionWithExpandableDirections() {
         val source = read("app/src/main/java/com/vrec/app/MainActivity.kt")
         val home = source.substringAfter("private fun HomeScreen(")
             .substringBefore("private fun RecordingMasterCard(")
-        assertTrue(home.contains("Recording dashboard"))
-        assertTrue(source.contains("com.vrec.app.ui.LocalAdbHomeCard("))
+        assertTrue(home.contains("onManageConnection()"))
+        assertTrue(read("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt").contains("LocalAdbHomeCard("))
         assertFalse(home.contains("onOpenExperimental"))
         assertTrue(source.contains("onOpenRecordings = { navigateTo(Screen.RECORDINGS) }"))
         val card = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")

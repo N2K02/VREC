@@ -5,6 +5,7 @@ import android.app.Activity
 import android.Manifest
 import android.content.pm.PackageManager
 import android.provider.ContactsContract
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import android.content.Context
@@ -68,6 +69,7 @@ import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Slider
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.ModalBottomSheet
@@ -90,9 +92,11 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -112,12 +116,15 @@ import java.util.Locale
 
 private enum class RecordingFilter { ALL, INCOMING, OUTGOING, VOIP, FAVORITES, SILENT }
 private enum class RecordingSort { NEWEST, OLDEST, LONGEST, LARGEST, NAME }
+private enum class TrashRequestKind { ONE, SELECTED, ALL }
+private data class TrashRequest(val kind: TrashRequestKind, val targets: List<Recording>)
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun RecordingsList() {
+fun RecordingsList(initialRecordingPath: String? = null) {
     val context = LocalContext.current
     val tick = rememberOnResumeTick()
+    val scope = rememberCoroutineScope()
     var refresh by remember { mutableStateOf(0) }
     var contactsPermissionTick by remember { mutableStateOf(0) }
     val contactsAllowed = remember(tick, contactsPermissionTick) {
@@ -138,20 +145,44 @@ fun RecordingsList() {
             if (cleaned > 0) RecordingStore.notifySaved()
         }
     }
-    val recordings = remember(tick, refresh, storeRevision) { RecordingStore.list(context) }
-    LaunchedEffect(tick, storeRevision) {
+    var loadedRecordings by remember(context) { mutableStateOf<List<Recording>?>(null) }
+    LaunchedEffect(context, tick, refresh, storeRevision) {
+        loadedRecordings = withContext(Dispatchers.IO) { RecordingStore.list(context) }
+    }
+    val recordings = loadedRecordings.orEmpty()
+    LaunchedEffect(loadedRecordings) {
+        val entries = loadedRecordings ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
             com.vrec.app.recording.RecordingWaveformWorker.scheduleMissing(
-                context.applicationContext, recordings
+                context.applicationContext, entries
             )
         }
     }
-    val trashedRecordings = remember(tick, refresh, storeRevision) { RecordingStore.trashed(context) }
     var showTrash by rememberSaveable { mutableStateOf(false) }
+    BackHandler(enabled = showTrash) { showTrash = false }
+    var libraryMutationBusy by remember { mutableStateOf(false) }
+
+    fun <T> mutateLibrary(action: () -> T, onResult: (T) -> Unit) {
+        if (libraryMutationBusy) return
+        libraryMutationBusy = true
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) { runCatching(action) }
+                result.onSuccess(onResult).onFailure {
+                    Toast.makeText(context, "Could not update recordings. Check storage and retry.", Toast.LENGTH_LONG).show()
+                }
+            } finally {
+                libraryMutationBusy = false
+            }
+        }
+    }
+
+    // Observe identities, not metadata revisions, to avoid an enrichment feedback loop.
+    val libraryPaths = remember(loadedRecordings) { loadedRecordings?.map { it.file.absolutePath } }
     // Revisit existing SIM files once the user's call-log grant is available.
     // The Android call log may be populated after an audio recording is finalized.
-    LaunchedEffect(tick, refresh, callLogAllowed, contactsAllowed) {
-        if (callLogAllowed) {
+    LaunchedEffect(tick, callLogAllowed, contactsAllowed, libraryPaths) {
+        if (callLogAllowed && loadedRecordings != null) {
             val candidates = recordings.filter {
                 (it.direction == CallDirection.INCOMING || it.direction == CallDirection.OUTGOING) &&
                     (it.callFlowDirection.isNullOrBlank() ||
@@ -185,21 +216,19 @@ fun RecordingsList() {
                         ?: matchingIdentity?.number?.takeIf { it.isNotBlank() }
                     if (recoveredFlow != null || resolvedNumber != rec.phoneNumber ||
                         resolvedName != rec.contactName) {
-                        if (RecordingStore.updateDetails(
-                            rec, rec.notes, rec.favorite,
+                        if (RecordingStore.enrichUnchangedDetails(
+                            rec,
                             contactName = resolvedName,
                             phoneNumber = resolvedNumber,
                             callFlowDirection = recoveredFlow ?: rec.callFlowDirection,
                         )) updates++
-                        else com.vrec.app.recording.RecordingFailureNotice.warn(
-                            context, "Recording metadata could not be saved. Check free storage.")
                     }
                 }
                 recordings.filter { it.direction == CallDirection.VOIP }.forEach { rec ->
                     val recoveredFlow = CallHistoryResolver.recoverVoipDirection(context.applicationContext, rec)
-                    if (recoveredFlow != null && RecordingStore.updateDetails(
-                            rec, rec.notes, rec.favorite, callFlowDirection = recoveredFlow.name
-                        )) updates++
+                    if (recoveredFlow != null && recoveredFlow.name != rec.callFlowDirection &&
+                        RecordingStore.enrichUnchangedDetails(rec, callFlowDirection = recoveredFlow.name)
+                    ) updates++
                     val numbers = CallHistoryResolver.recoverVoipNumbers(context.applicationContext, rec)
                     if (numbers.any { number -> rec.phoneNumbers.none {
                             it.filter(Char::isDigit) == number.filter(Char::isDigit)
@@ -221,10 +250,21 @@ fun RecordingsList() {
     var playbackDuration by remember { mutableStateOf(0L) }
     val player = remember { com.vrec.app.recording.RecordingPlaybackService.player }
     var currentRecording by remember { mutableStateOf<Recording?>(null) }
-    var confirmDelete by remember { mutableStateOf<Recording?>(null) }
-    var pendingPermanentDelete by remember { mutableStateOf<Recording?>(null) }
-    var confirmDeleteAll by remember { mutableStateOf(false) }
-    var confirmDeleteSelected by remember { mutableStateOf(false) }
+    var trashRequest by remember { mutableStateOf<TrashRequest?>(null) }
+    var overflowOpen by remember { mutableStateOf(false) }
+    var consumedInitialPath by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(initialRecordingPath, loadedRecordings) {
+        if (initialRecordingPath == null) {
+            consumedInitialPath = null
+        } else if (initialRecordingPath != consumedInitialPath) {
+            // Never substitute a newer or unrelated recording for the guided test candidate.
+            recordings.firstOrNull { it.file.absolutePath == initialRecordingPath }?.let {
+                currentRecording = it
+                consumedInitialPath = initialRecordingPath
+                showTrash = false
+            }
+        }
+    }
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(RecordingFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(RecordingSort.NEWEST) }
@@ -236,64 +276,77 @@ fun RecordingsList() {
         contactPickerRecording = null
         val uri = result.data?.data
         if (result.resultCode == Activity.RESULT_OK && target != null && uri != null) {
-            val selection = runCatching {
-                context.contentResolver.query(uri, arrayOf(
-                    ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
-                    ContactsContract.CommonDataKinds.Phone.NUMBER,
-                ), null, null, null)?.use { cursor ->
-                    if (cursor.moveToFirst()) cursor.getString(0) to cursor.getString(1) else null
+            mutateLibrary(action = {
+                val selection = runCatching {
+                    context.contentResolver.query(uri, arrayOf(
+                        ContactsContract.CommonDataKinds.Phone.DISPLAY_NAME,
+                        ContactsContract.CommonDataKinds.Phone.NUMBER,
+                    ), null, null, null)?.use { cursor ->
+                        if (cursor.moveToFirst()) cursor.getString(0) to cursor.getString(1) else null
+                    }
+                }.getOrNull()
+                if (selection == null) null
+                else {
+                    val (name, number) = selection
+                    (!name.isNullOrBlank() || !number.isNullOrBlank()) &&
+                        RecordingStore.updateContact(target, name?.takeIf { it.isNotBlank() },
+                            number?.takeIf { it.isNotBlank() })
                 }
-            }.getOrNull()
-            if (selection != null) {
-                val (name, number) = selection
-                if (!name.isNullOrBlank() || !number.isNullOrBlank()) {
-                    if (RecordingStore.updateDetails(
-                        target, target.notes, target.favorite,
-                        contactName = name?.takeIf { it.isNotBlank() },
-                        phoneNumber = number?.takeIf { it.isNotBlank() },
-                    )) {
+            }, onResult = { saved ->
+                when (saved) {
+                    true -> {
                         refresh++
                         Toast.makeText(context, "Recording contact updated", Toast.LENGTH_SHORT).show()
-                    } else Toast.makeText(context, "Could not save contact details. Check storage.", Toast.LENGTH_LONG).show()
+                    }
+                    false -> Toast.makeText(context, "Could not save contact details. Check storage.", Toast.LENGTH_LONG).show()
+                    null -> Toast.makeText(context, "Could not read that contact", Toast.LENGTH_SHORT).show()
                 }
-            } else {
-                Toast.makeText(context, "Could not read that contact", Toast.LENGTH_SHORT).show()
-            }
+            })
         }
     }
     var selectionMode by rememberSaveable { mutableStateOf(false) }
     var selectedPaths by remember { mutableStateOf(setOf<String>()) }
     var speed by rememberSaveable { mutableStateOf(1f) }
-    val totalBytes = recordings.sumOf { it.sizeBytes }
+    val totalBytes = remember(loadedRecordings) { recordings.sumOf { it.sizeBytes } }
 
-    val visibleRecordings = recordings.filter { rec ->
+    val visibleRecordings = remember(loadedRecordings, search, filter, sort) {
         val q = search.trim()
-        val textMatch = q.isEmpty() || listOfNotNull(
-            rec.peer, rec.phoneNumber, rec.contactName, rec.latestCallName,
-            rec.callNameHistory.joinToString(" "), rec.phoneNumbers.joinToString(" "), rec.countryCode, rec.simLabel, rec.carrier,
-            rec.notes, rec.sourceLabel,
-            RecordingListLabels.direction(rec.direction, rec.callFlowDirection), rec.file.name,
-            dateFmt.format(Date(rec.startedAt))
-        ).any { it.contains(q, ignoreCase = true) }
-        textMatch && when (filter) {
-            RecordingFilter.ALL -> true
-            RecordingFilter.INCOMING ->
-                RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.INCOMING
-            RecordingFilter.OUTGOING ->
-                RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.OUTGOING
-            RecordingFilter.VOIP -> rec.direction == CallDirection.VOIP
-            RecordingFilter.FAVORITES -> rec.favorite
-            RecordingFilter.SILENT -> rec.silent
-        }
-    }.let { list ->
-        when (sort) {
-            RecordingSort.NEWEST -> list.sortedByDescending { it.startedAt }
-            RecordingSort.OLDEST -> list.sortedBy { it.startedAt }
-            RecordingSort.LONGEST -> list.sortedByDescending { it.durationMs }
-            RecordingSort.LARGEST -> list.sortedByDescending { it.sizeBytes }
-            RecordingSort.NAME -> list.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
+        recordings.filter { rec ->
+            val textMatch = q.isEmpty() || listOfNotNull(
+                rec.peer, rec.phoneNumber, rec.contactName, rec.latestCallName,
+                rec.callNameHistory.joinToString(" "), rec.phoneNumbers.joinToString(" "), rec.countryCode, rec.simLabel, rec.carrier,
+                rec.notes, rec.sourceLabel,
+                RecordingListLabels.direction(rec.direction, rec.callFlowDirection), rec.file.name,
+                dateFmt.format(Date(rec.startedAt))
+            ).any { it.contains(q, ignoreCase = true) }
+            textMatch && when (filter) {
+                RecordingFilter.ALL -> true
+                RecordingFilter.INCOMING ->
+                    RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.INCOMING
+                RecordingFilter.OUTGOING ->
+                    RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.OUTGOING
+                RecordingFilter.VOIP -> rec.direction == CallDirection.VOIP
+                RecordingFilter.FAVORITES -> rec.favorite
+                RecordingFilter.SILENT -> rec.silent
+            }
+        }.let { list ->
+            when (sort) {
+                RecordingSort.NEWEST -> list.sortedByDescending { it.startedAt }
+                RecordingSort.OLDEST -> list.sortedBy { it.startedAt }
+                RecordingSort.LONGEST -> list.sortedByDescending { it.durationMs }
+                RecordingSort.LARGEST -> list.sortedByDescending { it.sizeBytes }
+                RecordingSort.NAME -> list.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
+            }
         }
     }
+    val visiblePaths = remember(visibleRecordings) {
+        visibleRecordings.mapTo(mutableSetOf()) { it.file.absolutePath }
+    }
+    val allVisibleSelected = RecordingLibrarySelection.allVisible(visiblePaths, selectedPaths)
+    val selectedVisible = remember(visibleRecordings, selectedPaths) {
+        RecordingLibrarySelection.snapshotVisible(visibleRecordings, selectedPaths) { it.file.absolutePath }
+    }
+    LaunchedEffect(visiblePaths) { selectedPaths = selectedPaths.intersect(visiblePaths) }
 
     LaunchedEffect(playingPath) {
         while (playingPath != null) {
@@ -327,9 +380,9 @@ fun RecordingsList() {
 
     // A changed search/filter must not end background playback. Only actual deletion
     // or an explicit Stop should stop an existing playback session.
-    LaunchedEffect(playingPath, search, filter, refresh, tick) {
+    LaunchedEffect(playingPath, libraryPaths) {
         val path = playingPath
-        if (path != null && recordings.none { it.file.absolutePath == path }) {
+        if (path != null && libraryPaths != null && path !in libraryPaths) {
             stopPlayback()
         }
     }
@@ -374,65 +427,86 @@ fun RecordingsList() {
     }
 
     fun share(rec: Recording) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", rec.file)
-        val intent = Intent(Intent.ACTION_SEND).setType(if (rec.file.extension.equals("ogg", true)) "audio/ogg" else "audio/mp4")
-            .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        runCatching { context.startActivity(Intent.createChooser(intent, "Share recording").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching { FileProvider.getUriForFile(context, "${context.packageName}.files", rec.file) }.getOrNull()
+            }
+            if (uri == null) {
+                Toast.makeText(context, "Could not share recording.", Toast.LENGTH_SHORT).show()
+                return@launch
+            }
+            val intent = Intent(Intent.ACTION_SEND).setType(if (rec.file.extension.equals("ogg", true)) "audio/ogg" else "audio/mp4")
+                .putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            runCatching { context.startActivity(Intent.createChooser(intent, "Share recording").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
     }
 
     fun shareDetails(rec: Recording) {
-        val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
-            .putExtra(Intent.EXTRA_SUBJECT, "VREC recording details")
-            .putExtra(Intent.EXTRA_TEXT, RecordingStore.exportDetails(rec))
-        runCatching { context.startActivity(Intent.createChooser(intent, "Export recording details").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        scope.launch {
+            val details = withContext(Dispatchers.IO) { RecordingStore.exportDetails(rec) }
+            val intent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_SUBJECT, "VREC recording details")
+                .putExtra(Intent.EXTRA_TEXT, details)
+            runCatching { context.startActivity(Intent.createChooser(intent, "Export recording details").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        }
+    }
+
+    if (showTrash) {
+        RecentlyDeletedRecordings(onBack = { showTrash = false })
+        return
     }
 
     Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            androidx.compose.material3.SuggestionChip(
-                onClick = { refresh++ },
-                label = { Text("${recordings.size} saved") },
-                icon = { Icon(Icons.Filled.FolderOpen, contentDescription = null,
-                    modifier = Modifier.size(18.dp)) },
-            )
-            androidx.compose.material3.SuggestionChip(
-                onClick = { refresh++ },
-                label = { Text(formatSize(totalBytes)) },
-            )
-            androidx.compose.material3.SuggestionChip(
-                onClick = { showTrash = !showTrash },
-                label = { Text("Deleted ${trashedRecordings.size}") },
-                icon = {
-                    Icon(Icons.Filled.Delete, contentDescription = null,
-                        modifier = Modifier.size(18.dp))
-                },
-            )
+            Row(
+                Modifier.weight(1f).horizontalScroll(rememberScrollState()),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                androidx.compose.material3.SuggestionChip(
+                    onClick = { refresh++ },
+                    label = { Text(if (loadedRecordings == null) "Loading…" else "${recordings.size} saved") },
+                    icon = { Icon(Icons.Filled.FolderOpen, contentDescription = null,
+                        modifier = Modifier.size(18.dp)) },
+                )
+                if (loadedRecordings != null) {
+                    androidx.compose.material3.SuggestionChip(
+                        onClick = { refresh++ },
+                        label = { Text(formatSize(totalBytes)) },
+                    )
+                }
+            }
             IconButton(onClick = { refresh++ }, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh recordings")
             }
-        }
-        if (showTrash) {
-            Text("Deleted recordings are retained for the configured period before permanent deletion.",
-                style = MaterialTheme.typography.bodySmall)
-            trashedRecordings.forEach { rec ->
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(rec.displayName, Modifier.weight(1f), maxLines = 1,
-                        style = MaterialTheme.typography.bodyMedium)
-                    TextButton(onClick = {
-                        if (RecordingStore.restore(context, rec)) refresh++
-                        else Toast.makeText(context, "Unable to restore recording", Toast.LENGTH_SHORT).show()
-                    }) { Text("Restore") }
-                    TextButton(onClick = {
-                        pendingPermanentDelete = rec
-                    }) { Text("Delete forever") }
+            Box {
+                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More recording options")
+                }
+                DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text("Recently Deleted") },
+                        onClick = {
+                            overflowOpen = false
+                            selectionMode = false
+                            selectedPaths = emptySet()
+                            showTrash = true
+                        },
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Delete all recordings", color = MaterialTheme.colorScheme.error) },
+                        enabled = recordings.isNotEmpty() && !libraryMutationBusy,
+                        onClick = {
+                            overflowOpen = false
+                            // Explicitly covers the entire saved library, not the current filter.
+                            trashRequest = TrashRequest(TrashRequestKind.ALL,
+                                RecordingLibrarySelection.snapshotAll(recordings))
+                        },
+                    )
                 }
             }
         }
@@ -482,12 +556,15 @@ fun RecordingsList() {
         }
 
     if (recordings.isNotEmpty()) {
-        OutlinedTextField(value = search, onValueChange = { search = it }, modifier = Modifier.fillMaxWidth(),
+        OutlinedTextField(value = search, onValueChange = {
+            if (search != it) selectedPaths = emptySet()
+            search = it
+        }, modifier = Modifier.fillMaxWidth(),
             singleLine = true, shape = RoundedCornerShape(24.dp),
             label = { Text("Search caller, number, note…") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
-                if (search.isNotEmpty()) IconButton(onClick = { search = "" }) {
+                if (search.isNotEmpty()) IconButton(onClick = { search = ""; selectedPaths = emptySet() }) {
                     Icon(Icons.Filled.Close, contentDescription = "Clear search")
                 }
             })
@@ -498,7 +575,10 @@ fun RecordingsList() {
             RecordingFilter.entries.forEach { option ->
                 FilterChip(
                     selected = filter == option,
-                    onClick = { filter = option },
+                    onClick = {
+                        if (filter != option) selectedPaths = emptySet()
+                        filter = option
+                    },
                     label = { Text(filterLabel(option)) },
                 )
             }
@@ -520,23 +600,27 @@ fun RecordingsList() {
         }
         if (selectionMode) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = {
-                    selectedPaths = if (selectedPaths.size == visibleRecordings.size) emptySet()
-                        else visibleRecordings.map { it.file.absolutePath }.toSet()
-                }) { Text(if (selectedPaths.size == visibleRecordings.size) "Deselect all" else "Select all") }
+                TextButton(
+                    enabled = visiblePaths.isNotEmpty() && !libraryMutationBusy,
+                    onClick = {
+                        selectedPaths = RecordingLibrarySelection.toggleVisible(visiblePaths, selectedPaths)
+                    },
+                ) { Text(if (allVisibleSelected) "Deselect all" else "Select all") }
                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                TextButton(onClick = { if (selectedPaths.isNotEmpty()) confirmDeleteSelected = true },
-                    enabled = selectedPaths.isNotEmpty()) {
-                    Text("Delete selected (${selectedPaths.size})", color = MaterialTheme.colorScheme.error)
+                TextButton(
+                    onClick = { trashRequest = TrashRequest(TrashRequestKind.SELECTED, selectedVisible) },
+                    enabled = selectedVisible.isNotEmpty() && !libraryMutationBusy,
+                ) {
+                    Text("Delete selected (${selectedVisible.size})", color = MaterialTheme.colorScheme.error)
                 }
-            }
-            TextButton(onClick = { confirmDeleteAll = true }) {
-                Text("Delete all recordings", color = MaterialTheme.colorScheme.error)
             }
         }
     }
 
     when {
+        loadedRecordings == null -> Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator()
+        }
         recordings.isEmpty() -> {
             // Keep the count and Refresh at the top, but center the empty state
             // within the remaining available height rather than under the header.
@@ -605,11 +689,11 @@ fun RecordingsList() {
             Column(Modifier.fillMaxWidth().padding(16.dp)) {
                 Text("Recording actions", style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold)
+                val callApp = rememberCallAppName(rec.sourcePackage)
                 Text(RecordingListLabels.contact(
                     rec.latestCallName ?: rec.contactName, null, rec.peer, rec.phoneNumber, rec.file.name,
                     direction = RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection),
-                    source = rec.sourcePackage?.let { resolveCallAppName(context, it) }
-                        ?: if (rec.direction == CallDirection.VOIP) "VoIP" else "SIM",
+                    source = callApp ?: if (rec.direction == CallDirection.VOIP) "VoIP" else "SIM",
                     mediaType = rec.callMediaType,
                 ), style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -637,9 +721,12 @@ fun RecordingsList() {
                     leadingContent = { Icon(if (rec.favorite) Icons.Filled.Favorite else Icons.Filled.FavoriteBorder,
                         contentDescription = null) },
                     modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable {
-                        if (RecordingStore.updateDetails(rec, rec.notes, !rec.favorite)) refresh++
-                        else Toast.makeText(context, "Could not update favorite. Check storage.", Toast.LENGTH_LONG).show()
                         actionsRecording = null
+                        mutateLibrary(action = { RecordingStore.updateFavorite(rec, !rec.favorite) },
+                            onResult = { saved ->
+                                if (saved) refresh++
+                                else Toast.makeText(context, "Could not update favorite. Check storage.", Toast.LENGTH_LONG).show()
+                            })
                     })
                 ListItem(headlineContent = { Text("Share audio") },
                     leadingContent = { Icon(Icons.Filled.Share, contentDescription = null) },
@@ -650,7 +737,10 @@ fun RecordingsList() {
                     leadingContent = { Icon(Icons.Filled.Delete, contentDescription = null,
                         tint = MaterialTheme.colorScheme.error) },
                     modifier = Modifier.clip(RoundedCornerShape(18.dp)).clickable {
-                        actionsRecording = null; confirmDelete = rec
+                        if (!libraryMutationBusy) {
+                            actionsRecording = null
+                            trashRequest = TrashRequest(TrashRequestKind.ONE, listOf(rec))
+                        }
                     })
             }
         }
@@ -666,13 +756,17 @@ fun RecordingsList() {
             onStop = { stopPlayback() },
             onDismiss = { currentRecording = null },
             onSave = { notes, favorite, name, number, country, sim, carrier, flow ->
-                if (RecordingStore.updateDetails(rec, notes, favorite, name, number, country,
-                        sim, carrier, flow)) {
-                    refresh++
-                    currentRecording = null
-                } else {
-                    Toast.makeText(context, "Could not save details. Check free storage and retry.", Toast.LENGTH_LONG).show()
-                }
+                mutateLibrary(
+                    action = { RecordingStore.updateDetails(rec, notes, favorite, name, number, country, sim, carrier, flow) },
+                    onResult = { saved ->
+                        if (saved) {
+                            refresh++
+                            if (currentRecording?.file == rec.file) currentRecording = null
+                        } else {
+                            Toast.makeText(context, "Could not save details. Check free storage and retry.", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                )
             },
             onPlay = { togglePlay(rec) },
             onSpeed = {
@@ -683,61 +777,135 @@ fun RecordingsList() {
             },
             onBookmark = {
                 val position = if (playingPath == rec.file.absolutePath) runCatching { player.currentPosition.toLong() }.getOrDefault(0L) else 0L
-                if (RecordingStore.addBookmark(rec, position)) refresh++
-                else Toast.makeText(context, "Could not save bookmark. Check storage.", Toast.LENGTH_LONG).show()
+                mutateLibrary(action = { RecordingStore.addBookmark(rec, position) },
+                    onResult = { saved ->
+                        if (saved) refresh++
+                        else Toast.makeText(context, "Could not save bookmark. Check storage.", Toast.LENGTH_LONG).show()
+                    })
             },
             onShareAudio = { share(rec) }, onExportDetails = { shareDetails(rec) },
         )
     }
 
-    pendingPermanentDelete?.let { rec ->
+    trashRequest?.let { request ->
+        val count = request.targets.size
+        val title = when (request.kind) {
+            TrashRequestKind.ALL -> "Delete all recordings?"
+            TrashRequestKind.SELECTED -> "Delete selected recordings?"
+            TrashRequestKind.ONE -> "Delete recording?"
+        }
+        val description = when (request.kind) {
+            TrashRequestKind.ALL -> "Move all $count saved recordings to Recently Deleted, including those hidden by filters?"
+            TrashRequestKind.SELECTED -> "Move $count selected recordings to Recently Deleted?"
+            TrashRequestKind.ONE -> "Move this recording to Recently Deleted?"
+        }
         AlertDialog(
-            onDismissRequest = { pendingPermanentDelete = null },
-            title = { Text("Delete permanently?") },
-            text = { Text("This recording and its details will be erased immediately. This cannot be undone.") },
+            onDismissRequest = { trashRequest = null },
+            title = { Text(title) },
+            text = { Text("$description You can restore them before the retention period expires.") },
             confirmButton = {
-                TextButton(onClick = {
-                    if (RecordingStore.delete(rec)) refresh++
-                    else Toast.makeText(context, "Unable to delete recording", Toast.LENGTH_SHORT).show()
-                    pendingPermanentDelete = null
-                }) { Text("Delete forever", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingPermanentDelete = null }) { Text("Cancel") }
-            },
-        )
-    }
-
-    if (confirmDeleteAll || confirmDeleteSelected || confirmDelete != null) {
-        val deletingAll = confirmDeleteAll
-        val deletingSelected = confirmDeleteSelected
-        val one = confirmDelete
-        AlertDialog(onDismissRequest = { confirmDeleteAll = false; confirmDeleteSelected = false; confirmDelete = null },
-            title = { Text(if (deletingAll) "Delete all recordings?" else if (deletingSelected) "Delete selected recordings?" else "Delete recording?") },
-            text = { Text(if (deletingAll) "Move all ${recordings.size} recordings to Recently Deleted? They can be restored until the retention period expires."
-                else if (deletingSelected) "Move ${selectedPaths.size} selected recordings to Recently Deleted? They can be restored."
-                else "Move this recording to Recently Deleted? You can restore it before the retention period expires.") },
-            confirmButton = {
-                TextButton(onClick = {
-                    val targets = when {
-                        deletingAll -> recordings
-                        deletingSelected -> recordings.filter { it.file.absolutePath in selectedPaths }
-                        else -> listOfNotNull(one)
-                    }
-                    if (targets.any { it.file.absolutePath == playingPath }) {
-                        stopPlayback()
-                    }
-                    val failures = targets.count { !RecordingStore.moveToTrash(context, it) }
-                    if (failures > 0) {
-                        Toast.makeText(context, "$failures recording(s) could not be fully deleted.", Toast.LENGTH_LONG).show()
-                    }
-                    confirmDeleteAll = false; confirmDeleteSelected = false; confirmDelete = null
-                    selectedPaths = emptySet(); selectionMode = false; currentRecording = null; refresh++
+                TextButton(enabled = !libraryMutationBusy, onClick = {
+                    val targets = request.targets
+                    if (targets.any { it.file.absolutePath == playingPath }) stopPlayback()
+                    trashRequest = null
+                    selectedPaths = emptySet()
+                    selectionMode = false
+                    currentRecording = null
+                    mutateLibrary(action = { targets.count { !RecordingStore.moveToTrash(context, it) } },
+                        onResult = { failures ->
+                            if (failures > 0) {
+                                Toast.makeText(context, "$failures recording(s) could not be moved to Recently Deleted.", Toast.LENGTH_LONG).show()
+                            }
+                            refresh++
+                        })
                 }) { Text("Move to trash", color = MaterialTheme.colorScheme.error) }
             },
-            dismissButton = { TextButton(onClick = { confirmDeleteAll = false; confirmDeleteSelected = false; confirmDelete = null }) { Text("Cancel") } })
+            dismissButton = { TextButton(onClick = { trashRequest = null }) { Text("Cancel") } },
+        )
     }
     } // end screen layout
+}
+
+@Composable
+private fun RecentlyDeletedRecordings(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val tick = rememberOnResumeTick()
+    val revision by RecordingStore.revision.collectAsState()
+    var trash by remember(context) { mutableStateOf<List<Recording>?>(null) }
+    var pendingDelete by remember { mutableStateOf<Recording?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    LaunchedEffect(context, tick, revision) {
+        trash = withContext(Dispatchers.IO) { RecordingStore.trashed(context) }
+    }
+
+    fun applyChange(failure: String, change: () -> Boolean) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                val saved = withContext(Dispatchers.IO) { runCatching(change).getOrDefault(false) }
+                if (!saved) Toast.makeText(context, failure, Toast.LENGTH_SHORT).show()
+                // Refresh even when a previously displayed item vanished or changed.
+                trash = withContext(Dispatchers.IO) { RecordingStore.trashed(context) }
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("Back") }
+            Text("Recently Deleted", style = MaterialTheme.typography.titleLarge)
+        }
+        Text("Deleted recordings are kept until the configured retention period expires.",
+            style = MaterialTheme.typography.bodySmall)
+        val entries = trash
+        when {
+            entries == null -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator()
+            }
+            entries.isEmpty() -> Text("No recently deleted recordings.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                items(entries, key = { it.file.absolutePath }) { recording ->
+                    Row(
+                        Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(recording.displayName, Modifier.weight(1f), maxLines = 1,
+                            overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        TextButton(enabled = !busy, onClick = {
+                            applyChange("Unable to restore recording") { RecordingStore.restore(context, recording) }
+                        }) { Text("Restore") }
+                        TextButton(enabled = !busy, onClick = { pendingDelete = recording }) {
+                            Text("Delete forever", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    pendingDelete?.let { recording ->
+        AlertDialog(
+            onDismissRequest = { pendingDelete = null },
+            title = { Text("Delete permanently?") },
+            text = { Text("${recording.displayName} and its details will be erased. This cannot be undone.") },
+            confirmButton = {
+                TextButton(enabled = !busy, onClick = {
+                    pendingDelete = null
+                    applyChange("Unable to delete recording") { RecordingStore.deleteTrashed(context, recording) }
+                }) { Text("Delete forever", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDelete = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -752,7 +920,7 @@ private fun RecordingRow(
     // Decode only the active player, off the UI thread.
     val waveform by produceState<FloatArray?>(
         initialValue = if (active) floatArrayOf() else null,
-        rec.file.absolutePath, rec.file.lastModified(), active
+        rec.file.absolutePath, rec.modifiedAt, active
     ) {
         value = if (active) {
             value = floatArrayOf() // Loading; distinguish from an unsupported file.
@@ -761,9 +929,7 @@ private fun RecordingRow(
             }
         } else null
     }
-    val callApp = remember(rec.sourcePackage) {
-        resolveCallAppName(context, rec.sourcePackage)
-    }
+    val callApp = rememberCallAppName(rec.sourcePackage)
     // Older recordings may have a phone number but no saved contact name.
     // Resolve in the background so scrolling never blocks on ContactsProvider.
     val contactFromPhone by produceState<String?>(
@@ -969,9 +1135,7 @@ private fun RecordingDetailsDialog(
     var moreOpen by remember(rec.file.absolutePath) { mutableStateOf(false) }
     var measuredDurationMs by remember(rec.file.absolutePath) { mutableStateOf(0L) }
     val context = LocalContext.current
-    val callApp = remember(rec.sourcePackage) {
-        resolveCallAppName(context, rec.sourcePackage)
-    }
+    val callApp = rememberCallAppName(rec.sourcePackage)
     val number = rec.phoneNumbers.singleOrNull() ?: rec.phoneNumber?.takeIf { it.isNotBlank() }
         ?: rec.peer?.takeIf { com.vrec.app.calls.CallMetadataResolver.directNumber(it) != null }
     val totalDurationMs = when {
@@ -990,7 +1154,7 @@ private fun RecordingDetailsDialog(
 
     // Older recordings may have no duration sidecar. Read the media duration
     // off the UI thread; never infer it from size or a timestamp.
-    LaunchedEffect(rec.file.absolutePath, rec.file.lastModified(), rec.durationMs) {
+    LaunchedEffect(rec.file.absolutePath, rec.modifiedAt, rec.durationMs) {
         measuredDurationMs = 0L
         if (rec.durationMs <= 0L) measuredDurationMs = withContext(Dispatchers.IO) {
             runCatching {
@@ -1299,6 +1463,18 @@ private fun DetailLine(label: String, value: String?) {
         } ?: "-", style = MaterialTheme.typography.bodyMedium,
             modifier = Modifier.weight(0.57f))
     }
+}
+
+@Composable
+private fun rememberCallAppName(packageName: String?): String? {
+    val app = LocalContext.current.applicationContext
+    val name by produceState<String?>(null, packageName, app) {
+        value = null
+        if (packageName != null) value = withContext(Dispatchers.IO) {
+            resolveCallAppName(app, packageName)
+        }
+    }
+    return name
 }
 
 private fun resolveCallAppName(context: Context, packageName: String?): String? {

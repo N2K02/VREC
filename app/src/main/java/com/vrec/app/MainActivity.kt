@@ -6,10 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
@@ -19,21 +16,14 @@ import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.PowerSettingsNew
-import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material.icons.rounded.Article
-import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.ChevronRight
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import dev.n2k02.updater.UpdateStatus
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
@@ -54,12 +44,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Article
-import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -68,15 +52,11 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilledTonalButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -86,37 +66,39 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.vrec.app.calls.CallMonitor
-import com.vrec.app.calls.VoipNotifListener
-import kotlinx.coroutines.delay
-import kotlin.math.sqrt
 import com.vrec.app.recording.RecordingService
 import com.vrec.app.recording.AdbFallbackNotice
 import com.vrec.app.recording.RecordingFailureNotice
-import com.vrec.app.experimental.daemon.AdbHelperAutoRecovery
 import com.vrec.app.experimental.adb.LocalWirelessAdb
 import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
 import com.vrec.app.experimental.daemon.AdbPrivilegedApiHelper
-import androidx.lifecycle.lifecycleScope
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
-import kotlinx.coroutines.launch
 import com.vrec.app.ui.RecordingsList
 import com.vrec.app.experimental.adb.ConnectionBackend
+import com.vrec.app.ui.SettingsDestination
 import com.vrec.app.ui.SettingsScreen
-import com.vrec.app.ui.SetupScreen
+import com.vrec.app.ui.GuidedTestCallPage
+import com.vrec.app.ui.RecordingBackupPage
+import com.vrec.app.ui.HomeRecorderPresentation
+import com.vrec.app.ui.rememberShizukuStatus
+import com.vrec.app.experimental.adb.ShizukuPermissionSetup
+import com.vrec.app.experimental.adb.AdbForegroundSetup
+import com.vrec.app.experimental.adb.LocalAdbMiddleware
+import androidx.compose.ui.graphics.vector.ImageVector
 import com.vrec.app.ui.rememberReadiness
 import com.vrec.app.ui.theme.VrecTheme
 import com.vrec.app.ui.HomePanelStyle
-import com.vrec.app.update.AppUpdater
 import com.vrec.app.update.UpdateScreen
 
-private enum class Screen { HOME, RECORDINGS, SETTINGS, UPDATE }
+private enum class Screen { HOME, RECORDINGS, SETTINGS }
 
 class MainActivity : ComponentActivity() {
 
@@ -194,8 +176,9 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     var screen by rememberSaveable { mutableStateOf(Screen.HOME) }
     // Keep Settings subsection state at the navigation level, so both system
     // Back and the app-bar arrow can return to the Settings overview.
-    var settingsSection by rememberSaveable { mutableStateOf<String?>(null) }
-    var returnToSettings by rememberSaveable { mutableStateOf(false) }
+    var settingsSection by rememberSaveable { mutableStateOf<SettingsDestination?>(null) }
+    var returnToSection by rememberSaveable { mutableStateOf<SettingsDestination?>(null) }
+    var initialRecordingPath by rememberSaveable { mutableStateOf<String?>(null) }
     val quitContext = LocalContext.current
     val quitScope = rememberCoroutineScope()
     var quitting by remember { mutableStateOf(false) }
@@ -210,7 +193,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                     (quitContext as? MainActivity)?.requestAdbNetworkAccess()
                 } else {
                     screen = Screen.SETTINGS
-                    settingsSection = "ADB connection"
+                    settingsSection = SettingsDestination.CONNECTION
                     com.vrec.app.experimental.adb.ShizukuPermissionSetup.resumeAuthorizedSetup(quitContext)
                 }
                 com.vrec.app.experimental.adb.AdbLifecycle.startBackground(quitContext.applicationContext)
@@ -223,47 +206,51 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
 
     LaunchedEffect(openAdbSetup) {
         if (openAdbSetup) {
-            screen = Screen.HOME
-            settingsSection = null
-            returnToSettings = false
+            screen = Screen.SETTINGS
+            settingsSection = SettingsDestination.CONNECTION
+            returnToSection = null
+            initialRecordingPath = null
             onAdbSetupHandled()
         }
     }
 
-    fun navigateTo(destination: Screen, fromSettings: Boolean = false) {
+    fun navigateTo(destination: Screen) {
         screen = destination
         settingsSection = null
-        returnToSettings = fromSettings
+        returnToSection = null
+        initialRecordingPath = null
     }
 
     fun navigateBack() {
         when {
+            screen == Screen.SETTINGS && settingsSection == SettingsDestination.TEST_RECORDING ->
+                settingsSection = SettingsDestination.CONNECTION
             screen == Screen.SETTINGS && settingsSection != null -> settingsSection = null
-            returnToSettings && screen != Screen.HOME -> {
-                screen = Screen.SETTINGS
-                returnToSettings = false
+            screen == Screen.RECORDINGS && returnToSection != null -> {
+                val previous = returnToSection
+                navigateTo(Screen.SETTINGS)
+                settingsSection = previous
             }
             else -> navigateTo(Screen.HOME)
         }
     }
 
-    // Leave Home unhandled so Android can close the activity normally.
+    // System Back and the header Up action use the same route.
     BackHandler(enabled = screen != Screen.HOME) { navigateBack() }
 
-    val title = when (screen) {
-        Screen.HOME -> "Home"
-        Screen.RECORDINGS -> "Recordings"
-        Screen.SETTINGS -> "Settings"
-        Screen.UPDATE -> "About & updates"
+    val (title, pageIcon) = when (screen) {
+        Screen.HOME -> "Home" to Icons.Rounded.Home
+        Screen.RECORDINGS -> "Recordings" to Icons.Rounded.Folder
+        Screen.SETTINGS -> (settingsSection?.title ?: "Settings") to
+            (settingsSection?.icon ?: Icons.Rounded.Settings)
     }
 
     Scaffold(
         topBar = {
             VrecBrandHeader(
-                title = if (screen == Screen.SETTINGS) {
-                    if (settingsSection == "ADB connection") "Connection" else settingsSection ?: "Settings"
-                } else title,
-                screen = screen,
+                title = title,
+                icon = pageIcon,
+                onUp = if (screen != Screen.HOME) ({ navigateBack() }) else null,
             )
         },
         bottomBar = {
@@ -289,15 +276,11 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                     ) {
                         listOf(
                             Triple(Screen.HOME, "Home", Icons.Rounded.Home),
-                            Triple(Screen.RECORDINGS, "Recordings", Icons.Rounded.Folder),
                             Triple(Screen.SETTINGS, "Settings", Icons.Rounded.Settings),
                         ).forEach { (destination, label, icon) ->
                             NavigationBarItem(
-                                selected = when (destination) {
-                                    Screen.HOME -> screen == Screen.HOME
-                                    Screen.RECORDINGS -> screen == Screen.RECORDINGS
-                                    else -> screen != Screen.HOME && screen != Screen.RECORDINGS
-                                },
+                                selected = screen == destination ||
+                                    (destination == Screen.HOME && screen == Screen.RECORDINGS),
                                 onClick = { navigateTo(destination) },
                                 icon = {
                                     if (destination == Screen.SETTINGS) {
@@ -417,35 +400,35 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                     onOpenRecordings = { navigateTo(Screen.RECORDINGS) },
                     onManageConnection = {
                         navigateTo(Screen.SETTINGS)
-                        settingsSection = "ADB connection"
+                        settingsSection = SettingsDestination.CONNECTION
                     },
                 )
                 Screen.RECORDINGS -> androidx.compose.foundation.layout.Box(
                     Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
-                ) { RecordingsList() }
-                Screen.SETTINGS -> SettingsScreen(
-                    section = settingsSection,
-                    onSectionChange = { settingsSection = it },
-                    onOpenUpdates = { navigateTo(Screen.UPDATE, fromSettings = true) },
-                    onOpenRecordings = { navigateTo(Screen.RECORDINGS, fromSettings = true) },
-                    pendingBackend = pendingBackend,
-                    onBackendChoice = { if (!quitting) pendingBackend = it.takeUnless { next -> next == ConnectionBackend.active } },
-                )
-                Screen.UPDATE -> UpdateScreen()
+                ) { RecordingsList(initialRecordingPath = initialRecordingPath) }
+                Screen.SETTINGS -> when (settingsSection) {
+                    SettingsDestination.UPDATES -> UpdateScreen()
+                    SettingsDestination.TEST_RECORDING -> GuidedTestCallPage { path ->
+                        navigateTo(Screen.RECORDINGS)
+                        initialRecordingPath = path
+                        returnToSection = SettingsDestination.TEST_RECORDING
+                    }
+                    SettingsDestination.BACKUP -> RecordingBackupPage()
+                    else -> SettingsScreen(
+                        section = settingsSection,
+                        onSectionChange = { settingsSection = it },
+                        pendingBackend = pendingBackend,
+                        onBackendChoice = { if (!quitting) pendingBackend = it.takeUnless { next -> next == ConnectionBackend.active } },
+                    )
+                }
             }
         }
     }
 }
 
-/** MRadio-style header: screen icon/title on the left, app logo on the right. */
+/** mRadio-style header: one page icon/title on the left, app mark on the right. */
 @Composable
-private fun VrecBrandHeader(title: String, screen: Screen) {
-    val icon = when (screen) {
-        Screen.HOME -> Icons.Rounded.Home
-        Screen.RECORDINGS -> Icons.Rounded.Folder
-        Screen.SETTINGS -> Icons.Rounded.Settings
-        Screen.UPDATE -> Icons.Rounded.Info
-    }
+private fun VrecBrandHeader(title: String, icon: ImageVector, onUp: (() -> Unit)?) {
     Surface(color = MaterialTheme.colorScheme.surface) {
         Row(
             modifier = Modifier.fillMaxWidth().statusBarsPadding()
@@ -456,6 +439,11 @@ private fun VrecBrandHeader(title: String, screen: Screen) {
             Row(Modifier.weight(1f),
                 verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (onUp != null) {
+                    IconButton(onClick = onUp, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Navigate up")
+                    }
+                }
                 Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(24.dp))
                 Text(title, style = MaterialTheme.typography.titleLarge,
@@ -561,69 +549,61 @@ private fun VrecRecordingMiniBar(state: RecordingService.State, onOpen: () -> Un
 @Composable
 private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> Unit) {
     val context = LocalContext.current
+    val backend = ConnectionBackend.active
     val ready = rememberReadiness()
     val recState by RecordingService.state.collectAsState()
     val enhancedActive by AdbFallbackNotice.enhancedActive.collectAsState()
     val enhancedPaused by AdbFallbackNotice.enhancedPaused.collectAsState()
     val manualCallAvailable by CallMonitor.manualCallAvailable.collectAsState()
     val recordingWarning by RecordingFailureNotice.warning.collectAsState()
-    val paused = recState is RecordingService.State.Paused || enhancedPaused
-    val confirmedRecording = !paused &&
-        (recState is RecordingService.State.Recording || enhancedActive)
+    val foregroundBusy by AdbForegroundSetup.busy.collectAsState()
+    val middlewareBusy by LocalAdbMiddleware.busy.collectAsState()
+    val connection by ExperimentalRecording.status.collectAsState()
+    val wireless by LocalWirelessAdb.status.collectAsState()
+    val helperState by AdbPrivilegedApiHelper.state.collectAsState()
+    val shizuku = if (backend == ConnectionBackend.SHIZUKU) rememberShizukuStatus(resumeSetup = true) else null
     var recordingEnabled by remember { mutableStateOf(Prefs.recordingEnabled(context)) }
+    val busy = foregroundBusy || middlewareBusy || connection.busy ||
+        helperState == AdbPrivilegedApiHelper.State.STARTING || (backend == ConnectionBackend.ADB &&
+        wireless.phase in setOf(LocalWirelessAdb.Phase.PAIRING, LocalWirelessAdb.Phase.CONNECTING,
+            LocalWirelessAdb.Phase.SWITCHING, LocalWirelessAdb.Phase.VERIFYING_TCP))
 
-    // Helper recovery and connection checks belong to AdbLifecycle, not
-    // a screen-scoped polling coroutine that restarts on every navigation.
+    val status = HomeRecorderPresentation.resolve(
+        enabled = recordingEnabled,
+        ready = ready,
+        paused = recState is RecordingService.State.Paused || enhancedPaused,
+        recording = recState is RecordingService.State.Recording || enhancedActive,
+        starting = recState is RecordingService.State.Starting,
+        saving = recState is RecordingService.State.Stopping,
+        setupInProgress = busy,
+    )
+    val cta = when {
+        busy -> null
+        status.captureActive -> null
+        ready -> "Connection details"
+        shizuku?.serverOnline == true && !shizuku.permissionGranted -> "Grant Shizuku access"
+        helperState == AdbPrivilegedApiHelper.State.ERROR -> "Repair connection"
+        else -> "Set up connection"
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState())
             .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(9.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Row(
-            Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Recording dashboard", style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold, maxLines = 2)
-            }
-            FilledTonalButton(onClick = onOpenRecordings) {
-                Icon(Icons.Rounded.Folder, contentDescription = null, modifier = Modifier.size(17.dp))
-                androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
-                Text("Library")
-            }
-        }
-        recordingWarning?.let { warning ->
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                color = HomePanelStyle.color(),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
-                shadowElevation = 1.dp,
-            ) {
-                Column(Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("Recording warning", style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error)
-                    Text(warning, style = MaterialTheme.typography.bodyMedium)
-                    androidx.compose.material3.TextButton(
-                        onClick = { RecordingFailureNotice.dismiss(context) }
-                    ) { Text("Dismiss warning") }
-                }
-            }
-        }
         RecordingMasterCard(
             state = recState,
             shellActive = enhancedActive,
             enabled = recordingEnabled,
             ready = ready,
-            active = confirmedRecording,
-            paused = paused,
-            starting = recState is RecordingService.State.Starting,
-            saving = recState is RecordingService.State.Stopping,
+            status = status,
+            backend = backend,
+            actionLabel = cta,
+            onNextAction = {
+                if (shizuku?.serverOnline == true && !shizuku.permissionGranted)
+                    ShizukuPermissionSetup.request(context)
+                else onManageConnection()
+            },
             onEnabledChange = { enabled ->
                 CallMonitor.setRecordingEnabled(context, enabled)
                 recordingEnabled = enabled
@@ -632,87 +612,101 @@ private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> U
         if (enhancedActive) {
             RecordingNowCard(recState)
         }
-        ManualRecordingCard(
-            state = recState,
-            enabled = recordingEnabled,
-            ready = ready,
-            shellActive = enhancedActive,
-            callAvailable = manualCallAvailable,
-        )
-        Text("Connection & access", style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
-            com.vrec.app.ui.ShizukuHomeCard(onManageAdb = onManageConnection)
-        } else com.vrec.app.ui.LocalAdbHomeCard(
-            recordingActive = recState is RecordingService.State.Recording || enhancedActive,
-            standardRecording = false,
-        )
-        com.vrec.app.ui.PermissionDashboardCard()
-        if (recordingEnabled && !ready) {
+        if (manualCallAvailable && recordingEnabled && ready && !enhancedActive &&
+            recState is RecordingService.State.Idle) {
+            ManualRecordingCard(
+                state = recState,
+                enabled = recordingEnabled,
+                ready = ready,
+                shellActive = enhancedActive,
+                callAvailable = manualCallAvailable,
+            )
+        }
+        recordingWarning?.let { warning ->
             Surface(
+                modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
                 color = HomePanelStyle.color(),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
-                modifier = Modifier.fillMaxWidth(),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.65f)),
             ) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Enhanced recording unavailable",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.error)
-                    Text("The recording helper is not ready. Reconnect ${ConnectionBackend.active.title} to restore call recording.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Recording warning", style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.error)
+                    Text(warning, style = MaterialTheme.typography.bodyMedium)
+                    androidx.compose.material3.TextButton(
+                        onClick = { RecordingFailureNotice.dismiss(context) }
+                    ) { Text("Dismiss warning") }
                 }
             }
+        }
+        Card(
+            modifier = Modifier.fillMaxWidth(),
+            onClick = onOpenRecordings,
+            shape = RoundedCornerShape(24.dp),
+            colors = CardDefaults.cardColors(containerColor = HomePanelStyle.color()),
+            border = HomePanelStyle.border(),
+        ) {
+            androidx.compose.material3.ListItem(
+                headlineContent = { Text("Recordings") },
+                supportingContent = { Text("Play, organize, and share saved calls") },
+                leadingContent = { Icon(Icons.Rounded.Folder, contentDescription = null) },
+                trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
+                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+            )
         }
     }
 }
 
-
-/** Primary Home control. Actual recording status and helper readiness remain separate. */
+/** User choice, verified readiness, and actual recording state are distinct. */
 @Composable
 private fun RecordingMasterCard(
     state: RecordingService.State,
     shellActive: Boolean,
     enabled: Boolean,
     ready: Boolean,
-    active: Boolean,
-    paused: Boolean,
-    starting: Boolean,
-    saving: Boolean,
+    status: HomeRecorderPresentation.State,
+    backend: ConnectionBackend,
+    actionLabel: String?,
+    onNextAction: () -> Unit,
     onEnabledChange: (Boolean) -> Unit,
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = HomePanelStyle.color(highlight = ready && enabled),
-        border = HomePanelStyle.border(highlight = enabled),
-        shadowElevation = 2.dp,
+        border = HomePanelStyle.border(highlight = ready && enabled),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                Icons.Rounded.Mic,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(24.dp),
-            )
-            Text(
-                "Enable global recording",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            Switch(
-                checked = enabled,
-                onCheckedChange = onEnabledChange,
-                enabled = RecordingTransportPresentation.canChangeMasterToggle(state, shellActive),
-            )
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                Column(Modifier.weight(1f)) {
+                    Text("Call recording", style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold)
+                    Text(status.label, style = MaterialTheme.typography.bodyMedium)
+                }
+                Switch(
+                    checked = enabled,
+                    onCheckedChange = onEnabledChange,
+                    enabled = RecordingTransportPresentation.canChangeMasterToggle(state, shellActive),
+                    modifier = Modifier.semantics { contentDescription = "Enable call recording" },
+                )
+            }
+            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
+                Text("${backend.title} · ${if (ready) "Ready" else "Not ready"}",
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                    style = MaterialTheme.typography.labelMedium)
+            }
+            if (actionLabel != null) {
+                if (ready) {
+                    androidx.compose.material3.TextButton(onClick = onNextAction) { Text(actionLabel) }
+                } else {
+                    FilledTonalButton(onClick = onNextAction) { Text(actionLabel) }
+                }
+            }
         }
     }
 }
@@ -754,7 +748,7 @@ private fun ManualRecordingCard(
                     when {
                         shellActive -> "Recording in progress"
                         !enabled -> "Enable global recording first"
-                        !ready -> "ADB helper not ready"
+                        !ready -> "Recording helper not ready"
                         !callAvailable -> "Available during a call"
                         else -> "Record this call"
                     },
@@ -845,11 +839,3 @@ fun isReady(context: Context): Boolean {
     return phone && ExperimentalCaptureDaemon.ready.value &&
         AdbPrivilegedApiHelper.state.value == AdbPrivilegedApiHelper.State.RUNNING
 }
-
-/** Requested runtime grants are applied and checked after an authorized ADB connection. */
-fun corePermissions(context: Context): Array<String> = buildList {
-    add(Manifest.permission.READ_PHONE_STATE)
-    add(Manifest.permission.READ_CALL_LOG)
-    add(Manifest.permission.READ_CONTACTS)
-    if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
-}.toTypedArray()

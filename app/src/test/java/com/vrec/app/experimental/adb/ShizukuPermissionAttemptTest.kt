@@ -45,9 +45,8 @@ class ShizukuPermissionAttemptTest {
     }
 
     @Test fun bothGrantButtonsUseProcessOwnedSetupAndQuitCancelsIt() {
-        for (page in listOf("ShizukuHomeCard", "ShizukuSettingsPage")) {
-            assertTrue(read("ui/$page.kt").contains("ShizukuPermissionSetup.request(context)"))
-        }
+        assertTrue(read("MainActivity.kt").contains("ShizukuPermissionSetup.request(context)"))
+        assertTrue(read("ui/ShizukuSettingsPage.kt").contains("ShizukuPermissionSetup.request(context)"))
         val setup = read("experimental/adb/ShizukuPermissionSetup.kt")
         assertTrue(setup.indexOf("Shizuku.addRequestPermissionResultListener(listener)") in
             0 until setup.indexOf("Shizuku.requestPermission(code)"))

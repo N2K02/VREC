@@ -31,7 +31,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.Text
 import androidx.compose.runtime.collectAsState
@@ -61,6 +60,8 @@ import kotlinx.coroutines.launch
 /** Actual Android grants, not the permissions we merely requested. */
 internal object PermissionDashboardPolicy {
     fun visibleFor(isMicrophone: Boolean): Boolean = !isMicrophone
+
+    fun requiredForRecording(label: String): Boolean = label == "Phone state"
 
     fun grantedCount(grants: List<Boolean>): Int = grants.count { it }
 
@@ -161,11 +162,11 @@ fun PermissionDashboardCard() {
                         context.checkSelfPermission(runtime) != PackageManager.PERMISSION_GRANTED
                     actionMessage = when {
                         result != null && result.finished && result.unavailable.isEmpty() ->
-                            "ADB permission checks completed."
+                            "Android permission checks completed."
                         result != null && result.finished -> result.unavailable.joinToString("; ")
                         label == "Advanced detection" ->
-                            "Advanced Telecom detection needs verified shell UID 2000. Repair ADB on Home; this AppOp is optional."
-                        else -> "Android can request this permission directly without ADB."
+                            "Advanced Telecom detection needs verified shell UID 2000. Use the selected connection to repair the helper; this AppOp is optional."
+                        else -> "Android can request this permission directly."
                     }
                     if (stillDenied) {
                         // Restricted call log permission may still require
@@ -191,12 +192,12 @@ fun PermissionDashboardCard() {
             }
         } else if (runtime != null) {
             launcher.launch(runtime)
-        } else if (label == "ADB shell helper") {
+        } else if (label == "Recording helper") {
             // Start is application-owned so navigation to Android Settings
             // cannot cancel an in-progress pairing or shell launch.
             actionMessage = if (AdbForegroundSetup.begin(context))
-                "Starting ADB helper. Connection, permissions and readiness will update automatically."
-            else "ADB setup is already running; check its status on Home."
+                "Starting recording helper. Status updates automatically."
+            else "Setup is unavailable right now. Check recorder status and try again."
         } else {
             val action = permissionIntent(label)
             val intent = android.content.Intent(action).apply {
@@ -210,7 +211,9 @@ fun PermissionDashboardCard() {
             }
         }
     }
-    val count = PermissionDashboardPolicy.grantedCount(permissions.map { it.second })
+    val required = permissions.filter { PermissionDashboardPolicy.requiredForRecording(it.first) }
+    val optional = permissions.filterNot { PermissionDashboardPolicy.requiredForRecording(it.first) }
+    val requiredReady = required.all { it.second }
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -230,11 +233,10 @@ fun PermissionDashboardCard() {
                 Column(Modifier.weight(1f)) {
                     Text("Android permissions", style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold)
-                    Text("ADB enhanced", style = MaterialTheme.typography.labelSmall,
+                    Text("Required and optional access", style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                val allGranted = count == permissions.size
-                val summaryTint = if (allGranted) {
+                val summaryTint = if (requiredReady) {
                     if (dark) Color(0xFF91E3AF) else Color(0xFF237642)
                 } else MaterialTheme.colorScheme.primary
                 Surface(
@@ -242,7 +244,7 @@ fun PermissionDashboardCard() {
                     color = summaryTint.copy(alpha = 0.12f),
                     border = BorderStroke(0.75.dp, summaryTint.copy(alpha = 0.35f)),
                 ) {
-                    Text("$count / ${permissions.size}",
+                    Text(if (requiredReady) "Required granted" else "Action needed",
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                         color = summaryTint, style = MaterialTheme.typography.labelMedium,
                         fontWeight = FontWeight.SemiBold)
@@ -255,62 +257,59 @@ fun PermissionDashboardCard() {
                 )
             }
             if (expanded) {
-            LinearProgressIndicator(
-                progress = { count.toFloat() / permissions.size.coerceAtLeast(1) },
-                modifier = Modifier.fillMaxWidth(),
-                color = if (count == permissions.size) Color(0xFF63C88A)
-                    else MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f),
-            )
-            // Two columns give the long permission labels space on small devices.
-            permissions.chunked(2).forEach { group ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    group.forEach { (label, granted) ->
-                        val accent = if (granted) {
-                            if (dark) Color(0xFF91E3AF) else Color(0xFF237642)
-                        } else MaterialTheme.colorScheme.error
-                        Surface(
-                            shape = RoundedCornerShape(15.dp),
-                            color = accent.copy(alpha = 0.09f),
-                            border = BorderStroke(0.75.dp, accent.copy(alpha = 0.26f)),
-                            modifier = Modifier.weight(1f)
-                                .then(if (!granted) Modifier.clickable { tryGrant(label) } else Modifier),
-                        ) {
-                            Row(
-                                Modifier.padding(horizontal = 8.dp, vertical = 11.dp),
-                                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                val icon = when (PermissionDashboardPolicy.iconKind(label)) {
-                                    PermissionDashboardPolicy.IconKind.PHONE -> Icons.Rounded.Phone
-                                    PermissionDashboardPolicy.IconKind.HISTORY -> Icons.Rounded.History
-                                    PermissionDashboardPolicy.IconKind.PEOPLE -> Icons.Rounded.People
-                                    PermissionDashboardPolicy.IconKind.NOTIFICATIONS -> Icons.Rounded.Notifications
-                                    PermissionDashboardPolicy.IconKind.ACCESSIBILITY -> Icons.Rounded.AccessibilityNew
-                                    PermissionDashboardPolicy.IconKind.OVERLAY -> Icons.Rounded.Layers
-                                    PermissionDashboardPolicy.IconKind.SECURITY -> Icons.Rounded.Security
-                                    PermissionDashboardPolicy.IconKind.MIC -> Icons.Rounded.Mic
-                                    PermissionDashboardPolicy.IconKind.VISIBILITY -> Icons.Rounded.Visibility
+                listOf("Required for call detection" to required, "Optional features" to optional)
+                    .forEach { (heading, items) ->
+                    Text(heading, style = MaterialTheme.typography.titleSmall)
+                    items.chunked(2).forEach { group ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            group.forEach { (label, granted) ->
+                                val accent = when {
+                                    granted -> if (dark) Color(0xFF91E3AF) else Color(0xFF237642)
+                                    PermissionDashboardPolicy.requiredForRecording(label) -> MaterialTheme.colorScheme.error
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
                                 }
-                                Icon(icon, contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(16.dp))
-                                Text(if (granted) "✓" else "✕",
-                                    color = accent,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold)
-                                Text(label, style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2, lineHeight = 15.sp,
-                                    modifier = Modifier.weight(1f))
+                                Surface(
+                                    shape = RoundedCornerShape(15.dp),
+                                    color = accent.copy(alpha = 0.09f),
+                                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.26f)),
+                                    modifier = Modifier.weight(1f)
+                                        .then(if (!granted) Modifier.clickable { tryGrant(label) } else Modifier),
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 11.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                    ) {
+                                        val icon = when (PermissionDashboardPolicy.iconKind(label)) {
+                                            PermissionDashboardPolicy.IconKind.PHONE -> Icons.Rounded.Phone
+                                            PermissionDashboardPolicy.IconKind.HISTORY -> Icons.Rounded.History
+                                            PermissionDashboardPolicy.IconKind.PEOPLE -> Icons.Rounded.People
+                                            PermissionDashboardPolicy.IconKind.NOTIFICATIONS -> Icons.Rounded.Notifications
+                                            PermissionDashboardPolicy.IconKind.ACCESSIBILITY -> Icons.Rounded.AccessibilityNew
+                                            PermissionDashboardPolicy.IconKind.OVERLAY -> Icons.Rounded.Layers
+                                            PermissionDashboardPolicy.IconKind.SECURITY -> Icons.Rounded.Security
+                                            PermissionDashboardPolicy.IconKind.MIC -> Icons.Rounded.Mic
+                                            PermissionDashboardPolicy.IconKind.VISIBILITY -> Icons.Rounded.Visibility
+                                        }
+                                        Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
+                                        Column(Modifier.weight(1f)) {
+                                            Text(label, style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Medium, maxLines = 2, lineHeight = 15.sp)
+                                            Text(
+                                                if (granted) "Granted" else "Not granted",
+                                                color = accent,
+                                                style = MaterialTheme.typography.labelSmall,
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                            repeat(2 - group.size) {
+                                androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                             }
                         }
                     }
-                    repeat(2 - group.size) {
-                        androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
-                    }
                 }
-            }
             // Helper health is a service state, not an Android permission.
             // A broken helper must never make all granted permissions look denied.
             Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
@@ -318,10 +317,10 @@ fun PermissionDashboardCard() {
                 Text(
                     when {
                         helperReady && helperState == AdbPrivilegedApiHelper.State.RUNNING ->
-                            "ADB recording helper: Ready"
+                            "Recording helper: Ready"
                         foregroundBusy || helperState == AdbPrivilegedApiHelper.State.STARTING ->
-                            "ADB recording helper: Starting…"
-                        else -> "ADB recording helper: Needs repair"
+                            "Recording helper: Starting…"
+                        else -> "Recording helper: Needs repair"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = if (helperReady && helperState == AdbPrivilegedApiHelper.State.RUNNING)
@@ -329,22 +328,19 @@ fun PermissionDashboardCard() {
                     modifier = Modifier.weight(1f),
                 )
                 if (!helperReady || helperState != AdbPrivilegedApiHelper.State.RUNNING) {
-                    OutlinedButton(onClick = { tryGrant("ADB shell helper") },
+                    OutlinedButton(onClick = { tryGrant("Recording helper") },
                         enabled = !foregroundBusy && !working) { Text("Repair") }
                 }
             }
-            if (count == permissions.size && (!helperReady ||
-                    helperState != AdbPrivilegedApiHelper.State.RUNNING)) {
-                Text("All listed Android permissions are granted. The ADB shell helper is a separate service and still needs to confirm recording mode and SIM audio source. Use Repair after the call has ended.",
+            if (requiredReady && (!helperReady || helperState != AdbPrivilegedApiHelper.State.RUNNING)) {
+                Text("Required Android access is granted. The recording helper is a separate service; repair it when no call is active.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (count != permissions.size) {
-                Text(if (working) "Checking ADB grants…" else
-                    "Tap a red ✕ for the available Android approval steps. VRec requests eligible grants after verified ADB UID 2000; Accessibility, notification access and overlays are Android-controlled and optional for some features.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
+            Text(if (working) "Checking Android access…" else
+                "Optional access enables extras like caller details and floating controls. A missing optional grant does not block normal call recording.",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             actionMessage?.let {
                 Text(it, style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
