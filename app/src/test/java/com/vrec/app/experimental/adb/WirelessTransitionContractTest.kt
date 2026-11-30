@@ -25,7 +25,9 @@ class WirelessTransitionContractTest {
         assertTrue(src.contains("observing?.cancel()"))
         assertTrue(src.contains("observedCore?.releaseService()"))
         assertTrue(src.contains("observedCore = null"))
-        assertTrue(src.contains("if (AdbLifecycle.quitting || AdbUserChoices.manuallyStopped(app)) return"))
+        assertTrue(src.contains("!ConnectionBackend.needsInitialChoice(context) && !AdbLifecycle.quitting"))
+        assertTrue(src.contains("!AdbUserChoices.manuallyStopped(context)"))
+        assertTrue(src.contains("if (canUseAdb(app) && observedCore === adb)"))
     }
 
     @Test fun failuresEndInRecoveryRequiredWhichBlocksAutoConnect() {

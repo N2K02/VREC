@@ -12,30 +12,19 @@ class SettingsConsistencyContractTest {
             .firstOrNull { it.isFile }?.readText() ?: error("Missing $relative")
         val menu = source.substringAfter("if (section == null) {", "")
         assertTrue("Settings section missing", menu.isNotBlank())
-        assertTrue("Settings group title is missing", menu.contains("Manage ADB recording"))
-        assertTrue("Settings menu item is missing", menu.contains("Triple(\"Recording\", \"Automatic recording and silent files\""))
-        assertTrue(!menu.contains("RecordingMethodOption("))
-        assertTrue(!menu.contains("Permissions & setup"))
-        assertTrue("ADB connection submenu missing", menu.contains(
-            "Triple(\"ADB connection\", \"Automatic pairing, reboot recovery and network access\""))
-        assertTrue("Updates footer missing", menu.contains("headlineContent = { Text(\"About & updates\") }"))
+        assertTrue(!menu.contains("Manage ADB recording"))
         val divider = menu.indexOf("HorizontalDivider()")
-        val update = menu.indexOf("headlineContent = { Text(\"About & updates\") }")
+        val update = menu.indexOf("headlineContent = { Text(SettingsDestination.UPDATES.title) }")
         assertTrue("Divider must separate settings and updates", divider >= 0 && update > divider)
-        assertTrue("ADB connection belongs before the update footer",
-            menu.indexOf("Triple(\"ADB connection\"") in 0 until divider)
-        assertTrue("Redundant ADB diagnostics submenu must stay removed",
-            !menu.contains("Triple(\"ADB diagnostics\""))
-        assertTrue("ADB diagnostics page must not be duplicated in Settings",
-            !source.contains("AdbDiagnosticsPage(shared)"))
-        assertTrue("ADB preferences must be under their own submenu",
-            source.contains("if (section == \"ADB connection\") {"))
-        assertTrue("ADB Settings must use the shared core",
+        assertTrue("Connection belongs before the update footer",
+            menu.indexOf("SettingsDestination.CONNECTION") in 0 until divider)
+        assertTrue("Unified Connection has a descriptive title and icon",
+            source.contains("CONNECTION(\"Connection\"") && source.contains("Icons.Rounded.SettingsInputAntenna"))
+        assertTrue("Shizuku settings must keep their own permission flow", source.contains("ShizukuSettingsPage()"))
+        assertTrue("ADB Settings must keep the shared core",
             source.contains("dev.n2k02.adb.core.AdbConnectionSettingsPage("))
-        assertTrue("Old ADB setting cards must be removed",
-            !source.contains("private fun AdbPairingRecoveryChoices()") &&
-            !source.contains("private fun AdbSecurityChoices()"))
-        assertTrue("No secondary setup wizard in Settings",
-            !source.contains("AdbSetupProgressCard("))
+        assertTrue("No secondary setup wizard in Settings", !source.contains("AdbSetupProgressCard("))
+        assertTrue("Connection has guided test and safe diagnostic copy",
+            source.contains("SettingsDestination.TEST_RECORDING") && source.contains("CopyConnectionStatusButton()"))
     }
 }

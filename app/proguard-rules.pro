@@ -14,3 +14,6 @@
 -keep class * extends androidx.work.InputMerger {
     <init>();
 }
+
+# Shizuku loads this class and invokes its no-argument constructor in the shell process.
+-keep class com.vrec.app.shizuku.ShizukuShellService { public <init>(); *; }

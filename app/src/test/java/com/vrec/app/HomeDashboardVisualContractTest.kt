@@ -26,7 +26,7 @@ class HomeDashboardVisualContractTest {
         assertTrue(main.contains("RecordingMasterCard("))
         assertTrue(main.contains("enabled = recordingEnabled,"))
         assertTrue(main.contains("shellActive = enhancedActive,"))
-        assertTrue(main.contains("Screen.HOME -> HomeScreen(onOpenRecordings = { navigateTo(Screen.RECORDINGS) })"))
+        assertTrue(main.contains("onOpenRecordings = { navigateTo(Screen.RECORDINGS) }"))
     }
 
     @Test fun homeCardsShareDistinctSurfacesAndReadableMetricColumns() {
@@ -43,8 +43,8 @@ class HomeDashboardVisualContractTest {
         assertTrue(adb.contains("contentDescription = "))
         assertTrue(access.contains("HomePanelStyle.border()"))
         assertTrue(setup.contains("HomePanelStyle.border()"))
-        assertTrue(access.contains("permissions.chunked(2)"))
-        assertTrue(access.contains("LinearProgressIndicator("))
+        assertTrue(access.contains("items.chunked(2)"))
+        assertTrue(access.contains("Optional features"))
         assertTrue(adb.contains("Stat(\"Connection\""))
         assertTrue(adb.contains("Stat(\"Shell UID\""))
     }
@@ -55,8 +55,8 @@ class HomeDashboardVisualContractTest {
         val setup = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
         assertTrue(main.contains("RecordingMasterCard("))
         assertTrue(main.contains("ManualRecordingCard("))
-        assertTrue(main.contains("Enable global recording"))
-        assertFalse(main.contains("Text(HomeDashboardPresentation.title(dashboardState)"))
+        assertTrue(main.contains("Enable call recording"))
+        assertTrue(main.contains("Text(status.label"))
         val compactManual = main.substringAfter("private fun ManualRecordingCard(")
             .substringBefore("/** Live capture:")
         assertTrue(compactManual.contains("modifier = Modifier.weight(1f)"))
@@ -104,6 +104,6 @@ class HomeDashboardVisualContractTest {
         assertTrue(adb.contains("AdbLifecycle.coordinateSetup"))
         assertTrue(setup.contains("AdbForegroundSetup.begin(context)"))
         assertTrue(access.contains("tryGrant(label)"))
-        assertTrue(access.contains("PermissionDashboardPolicy.grantedCount"))
+        assertTrue(access.contains("PermissionDashboardPolicy.requiredForRecording"))
     }
 }

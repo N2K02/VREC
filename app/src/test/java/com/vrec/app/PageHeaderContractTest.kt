@@ -21,14 +21,17 @@ class PageHeaderContractTest {
         val text = source()
         assertTrue(text.contains("private fun VrecBrandHeader("))
         val header = text.substringAfter("private fun VrecBrandHeader(")
-            .substringBefore("/** Recording equivalent")
+            .substringBefore("/** Animated indicator")
         assertTrue("Missing page icon in header", header.contains("Icon(icon,"))
+        assertTrue("Settings subpage supplies its own icon", text.contains("settingsSection?.icon"))
+        assertTrue("Missing header Up action", header.contains("Navigate up"))
+        assertTrue("Missing application icon", header.contains("getApplicationIcon(ctx.packageName)"))
         assertTrue("Missing application name in header", header.contains("Text(\"VRec\""))
     }
 
     @Test fun appTitleIsNotProvidedBySharedUpdater() {
         val header = source().substringAfter("private fun VrecBrandHeader(")
-            .substringBefore("/** Recording equivalent")
+            .substringBefore("/** Animated indicator")
         assertFalse("App header should not duplicate updater title", header.contains("N2K02UpdateTitle("))
     }
 }

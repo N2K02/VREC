@@ -34,6 +34,23 @@ class VrecQuitSafetyTest {
         assertEquals(listOf("disable", "import", "exit"), steps)
     }
 
+    @Test fun backendSwitchPreservesPriorRecordingSettingOnlyAfterActivation() {
+        for (wasEnabled in listOf(false, true)) {
+            for (activated in listOf(false, true)) {
+                val steps = mutableListOf<String>()
+                assertEquals(activated, VrecQuitSafety.finishBackendSwitch(
+                    recordingWasEnabled = wasEnabled,
+                    activateBackend = { steps += "activate"; activated },
+                    restoreRecordingPreference = { steps += "restore" },
+                ))
+                assertEquals(
+                    if (wasEnabled && activated) listOf("activate", "restore") else listOf("activate"),
+                    steps,
+                )
+            }
+        }
+    }
+
     @Test fun failureDoesNotDisconnectOrProceedToLaterStages() = runBlocking {
         for (failedStage in listOf("disable", "import", "exit")) {
             val steps = mutableListOf<String>()

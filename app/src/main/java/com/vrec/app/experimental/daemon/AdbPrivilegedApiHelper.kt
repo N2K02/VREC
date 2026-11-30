@@ -22,8 +22,14 @@ object AdbPrivilegedApiHelper {
     enum class State { STOPPED, STARTING, RUNNING, NEEDS_ADB, ERROR }
     val state = MutableStateFlow(State.STOPPED)
     private val lock = Mutex()
+    private val shutdownGate = RecorderStartShutdownGate(lock)
+
+    suspend fun pauseStartsForShutdown() = shutdownGate.pauseAndDrain()
+
+    fun resumeStarts() = shutdownGate.resume()
 
     suspend fun reconnect(context: Context): Boolean = lock.withLock {
+        if (shutdownGate.paused) return@withLock false
         if (!ExperimentalCaptureDaemon.probe(context.applicationContext)) {
             state.value = State.NEEDS_ADB
             return@withLock false
@@ -49,6 +55,9 @@ object AdbPrivilegedApiHelper {
      * helper failure.
      */
     suspend fun startWithAdb(context: Context, manualRepair: Boolean = false): Result<Unit> = lock.withLock {
+        if (shutdownGate.paused) return@withLock Result.failure(
+            IllegalStateException("Recording helper is shutting down.")
+        )
         val app = context.applicationContext
         val connection = ExperimentalRecording.status.value
         if (!connection.connected || connection.shellUid != 2000 ||
@@ -115,6 +124,7 @@ object AdbPrivilegedApiHelper {
     }
 
     suspend fun checkHealth(context: Context): State = lock.withLock {
+        if (shutdownGate.paused) return@withLock state.value
         val app = context.applicationContext
         val available = ExperimentalCaptureDaemon.probe(app)
         // A process-level ERROR may be stale (permission or Telecom mode was

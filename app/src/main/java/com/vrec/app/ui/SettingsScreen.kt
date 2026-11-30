@@ -62,6 +62,16 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.SettingsInputAntenna
+import androidx.compose.material.icons.rounded.VerifiedUser
+import androidx.compose.material3.Button
+import android.content.ClipData
+import android.content.ClipboardManager
+import com.vrec.app.BuildConfig
+import com.vrec.app.experimental.adb.AdbTransport
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -70,13 +80,24 @@ import androidx.compose.ui.unit.dp
 import com.vrec.app.LiveUpdater
 import dev.n2k02.updater.hasPendingUpdate
 import com.vrec.app.Prefs
+import com.vrec.app.experimental.adb.ConnectionBackend
+
+internal enum class SettingsDestination(val title: String, val subtitle: String, val icon: ImageVector) {
+    RECORDING("Recording", "Automatic recording and silent files", Icons.Rounded.Mic),
+    FLOATING_CONTROLS("Floating controls", "Small recording overlay", Icons.Rounded.Notifications),
+    VOIP("VoIP", "Internet call recording", Icons.Rounded.Call),
+    CONNECTION("Connection", "Choose ADB or Shizuku, manage access, and test the recorder", Icons.Rounded.SettingsInputAntenna),
+    BACKUP("Backup & restore", "Save or restore an encrypted copy of your recordings", Icons.Rounded.Save),
+    TEST_RECORDING("Test recording", "Verify a recording saves and plays", Icons.Rounded.VerifiedUser),
+    UPDATES("About & updates", "Version and update checks", Icons.Rounded.SystemUpdate),
+}
 
 @Composable
-fun SettingsScreen(
-    section: String?,
-    onSectionChange: (String?) -> Unit,
-    onOpenUpdates: () -> Unit = {},
-    onOpenRecordings: () -> Unit = {},
+internal fun SettingsScreen(
+    section: SettingsDestination?,
+    onSectionChange: (SettingsDestination?) -> Unit,
+    pendingBackend: ConnectionBackend? = null,
+    onBackendChoice: (ConnectionBackend) -> Unit = {},
 ) {
     val updateStatus by LiveUpdater.controller.status.collectAsState()
     val context = LocalContext.current
@@ -111,39 +132,31 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (section == null) {
-            Text(
-                "Manage ADB recording",
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 16.dp, top = 6.dp, bottom = 12.dp),
-            )
-            listOfNotNull(
-                Triple("Recording", "Automatic recording and silent files", Icons.Rounded.Mic),
-                Triple("Floating controls", "Small recording overlay", Icons.Rounded.Notifications),
-                Triple("VoIP", "Internet call recording", Icons.Rounded.Call),
-                Triple("ADB connection", "Automatic pairing, reboot recovery and network access", Icons.Rounded.Settings),
-            ).forEach { (name, detail, icon) ->
+            listOf(
+                SettingsDestination.RECORDING, SettingsDestination.FLOATING_CONTROLS,
+                SettingsDestination.VOIP, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
+            ).forEach { destination ->
                 ListItem(
-                    headlineContent = { Text(name) },
-                    supportingContent = { Text(detail) },
-                    leadingContent = { Icon(icon, contentDescription = null) },
+                    headlineContent = { Text(destination.title) },
+                    supportingContent = { Text(destination.subtitle) },
+                    leadingContent = { Icon(destination.icon, contentDescription = null) },
                     trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable { onSectionChange(name) },
+                    modifier = Modifier.clickable { onSectionChange(destination) },
                 )
             }
-            // Connection diagnostics and permissions remain on Home.
             HorizontalDivider()
             ListItem(
-                headlineContent = { Text("About & updates") },
+                headlineContent = { Text(SettingsDestination.UPDATES.title) },
                 supportingContent = {
-                    Text(if (updateStatus.hasPendingUpdate()) "A new update is available" else "Version and update checks")
+                    Text(if (updateStatus.hasPendingUpdate()) "A new update is available"
+                        else SettingsDestination.UPDATES.subtitle)
                 },
-                leadingContent = { Icon(Icons.Rounded.SystemUpdate, contentDescription = null) },
+                leadingContent = { Icon(SettingsDestination.UPDATES.icon, contentDescription = null) },
                 trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                modifier = Modifier.clickable(onClick = onOpenUpdates),
+                modifier = Modifier.clickable { onSectionChange(SettingsDestination.UPDATES) },
             )
         } else {
-        if (section == "Recording") {
+        if (section == SettingsDestination.RECORDING) {
             RecordingSettingsCard("Recording behavior", Icons.Rounded.Tune) {
                 ToggleRow("Record calls automatically", "Start recording as soon as a call connects.", autoRecord) {
                     autoRecord = it
@@ -175,7 +188,7 @@ fun SettingsScreen(
                                     throw cancelled
                                 } catch (error: Exception) {
                                     com.vrec.app.Log.w("Call watcher health check failed", error)
-                                    watcherHealthResult = "Attention: Could not check the recorder. Retry after reconnecting ADB."
+                                    watcherHealthResult = "Attention: Could not check the recorder. Check the selected connection and retry."
                                 } finally {
                                     watcherHealthChecking = false
                                 }
@@ -235,7 +248,7 @@ fun SettingsScreen(
             }
         }
 
-         if (section == "Floating controls") SettingCard("Floating controls") {
+         if (section == SettingsDestination.FLOATING_CONTROLS) SettingCard("Floating controls") {
             ToggleRow("Show compact overlay", "Enabled by default. Drag the three-dot handle on the right to move the controls. Stop saves audio; Close only hides the overlay.", showOverlay) {
                 showOverlay = it; putBool(Prefs.SHOW_OVERLAY, it)
             }
@@ -252,36 +265,77 @@ fun SettingsScreen(
             }
         }
 
-        if (section == "ADB connection") {
-            val shared = remember(context.applicationContext) {
-                com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
+        if (section == SettingsDestination.CONNECTION) {
+            SettingCard("Connection backend") {
+                val active = ConnectionBackend.active
+                Text("Active: ${active.title}")
+                ConnectionBackend.entries.forEach { backend ->
+                    androidx.compose.material3.FilterChip(
+                        selected = (pendingBackend ?: active) == backend,
+                        onClick = { onBackendChoice(backend) },
+                        enabled = !methodLocked,
+                        label = { Text(backend.title) },
+                    )
+                }
+                if (pendingBackend != null) {
+                    Text("To switch to ${pendingBackend.title}, tap Quit, then reopen VREC. Setup and recording stay on the current backend until safe shutdown completes.")
+                }
             }
-            dev.n2k02.adb.core.AdbPageLifecycle(shared)
-            dev.n2k02.adb.core.AdbConnectionSettingsPage(
-                    adb = shared,
-                    accessibilityEnabled = remember(resumeTick) {
-                        VrecAccessibilityService.isEnabled(context)
-                    },
-                    onOpenAccessibility = {
-                        context.startActivity(
-                            Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    },
-                )
+            if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+                ShizukuSettingsPage()
+            } else {
+                val networkAllowed = remember(resumeTick) {
+                    !dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(context) ||
+                        dev.n2k02.adb.core.AdbNetworkAccess.granted(context)
+                }
+                if (!networkAllowed) {
+                    TextButton(onClick = { (context as? com.vrec.app.MainActivity)?.requestAdbNetworkAccess() }) {
+                        Text("Allow local network access for ADB")
+                    }
+                }
+                LocalAdbHomeCard(recordingActive = methodLocked)
+                var advanced by rememberSaveable { mutableStateOf(false) }
+                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
+                    Text(if (advanced) "Hide ADB settings" else "Advanced ADB settings")
+                }
+                if (advanced) {
+                val shared = remember(context.applicationContext) {
+                    com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
+                }
+                dev.n2k02.adb.core.AdbPageLifecycle(shared)
+                dev.n2k02.adb.core.AdbConnectionSettingsPage(
+                        adb = shared,
+                        accessibilityEnabled = remember(resumeTick) {
+                            VrecAccessibilityService.isEnabled(context)
+                        },
+                        onOpenAccessibility = {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                    )
+                }
+            }
+            PermissionDashboardCard()
+            Button(
+                onClick = { onSectionChange(SettingsDestination.TEST_RECORDING) },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text("Test recording") }
+            CopyConnectionStatusButton()
         }
 
-        if (section == "VoIP") SettingCard("VoIP") {
+        if (section == SettingsDestination.VOIP) SettingCard("VoIP") {
             ToggleRow(
                 "Record VoIP calls",
-                "Use the independent ADB helper for supported apps on Android 14+ when permitted.",
+                "Use the recording helper for supported apps on Android 14+ when permitted.",
                 recordVoip,
             ) {
                 recordVoip = it
                 putBool(Prefs.RECORD_VOIP, it)
                 scope.launch { ExperimentalCaptureDaemon.setMode(context, Prefs.recordingEnabled(context)) }
             }
-            if (true) {
+            run {
                 Text(
                     if (Build.VERSION.SDK_INT < 34)
                         "Enhanced VoIP playback capture requires Android 14 or newer."
@@ -319,12 +373,61 @@ fun SettingsScreen(
             }
         }
 
-        if (section == "Recording") Text(
+        if (section == SettingsDestination.RECORDING) Text(
             "Recordings are saved privately inside VREC's own storage and never leave your phone unless you share them.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         }
+    }
+}
+
+/** Deliberate, local copy of fixed diagnostic fields, never raw messages or call data. */
+@Composable
+private fun CopyConnectionStatusButton() {
+    val context = LocalContext.current
+    val backend = ConnectionBackend.active
+    val ready by ExperimentalCaptureDaemon.ready.collectAsState()
+    val status by ExperimentalRecording.status.collectAsState()
+    val shizuku = if (backend == ConnectionBackend.SHIZUKU) rememberShizukuStatus() else null
+    var copied by remember { mutableStateOf(false) }
+    TextButton(
+        modifier = Modifier.fillMaxWidth(),
+        onClick = {
+            val summary = connectionStatusSummary(
+                version = BuildConfig.VERSION_NAME,
+                androidApi = Build.VERSION.SDK_INT,
+                backend = backend,
+                ready = ready,
+                verifiedShell = status.connected && status.shellUid == 2000 && AdbTransport.isConnected,
+                shizukuServerOnline = shizuku?.serverOnline,
+                shizukuPermissionGranted = shizuku?.permissionGranted,
+            )
+            context.getSystemService(ClipboardManager::class.java)?.let { clipboard ->
+                clipboard.setPrimaryClip(ClipData.newPlainText("VREC connection status", summary))
+                copied = true
+            }
+        },
+    ) { Text(if (copied) "Copy connection status again" else "Copy connection status") }
+}
+
+internal fun connectionStatusSummary(
+    version: String,
+    androidApi: Int,
+    backend: ConnectionBackend,
+    ready: Boolean,
+    verifiedShell: Boolean,
+    shizukuServerOnline: Boolean?,
+    shizukuPermissionGranted: Boolean?,
+): String = buildString {
+    appendLine("VREC $version · Android API $androidApi")
+    appendLine("Connection: ${backend.title}")
+    appendLine("Recording helper: ${if (ready) "Ready" else "Not ready"}")
+    append("Verified shell: ${if (verifiedShell) "UID 2000" else "No"}")
+    if (backend == ConnectionBackend.SHIZUKU && shizukuServerOnline != null && shizukuPermissionGranted != null) {
+        appendLine()
+        appendLine("Shizuku server: ${if (shizukuServerOnline) "Online" else "Offline"}")
+        append("Shizuku permission: ${if (shizukuPermissionGranted) "Granted" else "Not granted"}")
     }
 }
 

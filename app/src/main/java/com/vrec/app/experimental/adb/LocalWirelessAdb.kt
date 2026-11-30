@@ -48,7 +48,7 @@ object LocalWirelessAdb {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observing: Job? = null
     private var owning = false
-    private var observedCore: AdbCore? = null
+    @Volatile private var observedCore: AdbCore? = null
 
     private fun snapshot(s: AdbState): State = State(
         phase = when (s.phase) {
@@ -69,54 +69,61 @@ object LocalWirelessAdb {
 
     @Synchronized fun start(context: Context, userInitiated: Boolean = false) {
         val app = context.applicationContext
-        if (AdbLifecycle.quitting || AdbUserChoices.manuallyStopped(app)) return
+        if (!canUseAdb(app)) return
         val adb = SharedAdbHostAdapter.core(app)
         if (observedCore !== adb) {
             observing?.cancel()
             observedCore = adb
             status.value = snapshot(adb.state.value)
             observing = scope.launch {
-                var previouslyVerified = adb.state.value.connected
-                adb.state.collect { next ->
-                    status.value = snapshot(next)
-                    if (next.connected && !previouslyVerified &&
-                        !AdbLifecycle.quitting) {
-                        // Helper is app-owned; the shared library only owns ADB.
-                        AdbLifecycle.requestRecovery(app, "shared ADB UID 2000 verified")
-                    }
-                    previouslyVerified = next.connected
-                }
+                // The core's final verified-shell hook completes recorder setup.
+                // This flow is presentation only; a transient TLS badge is not enough.
+                adb.state.collect { next -> status.value = snapshot(next) }
             }
         }
         if (!owning) {
             owning = true
             adb.acquireService()
         }
-        if (userInitiated) scope.launch { adb.retry(auto = false) }
+        if (userInitiated) scope.launch { if (canUseAdb(app) && observedCore === adb) adb.retry(auto = false) }
     }
+
+    internal fun canUseAdb(context: Context): Boolean =
+        ConnectionBackend.active == ConnectionBackend.ADB &&
+            !ConnectionBackend.needsInitialChoice(context) && !AdbLifecycle.quitting &&
+            !AdbUserChoices.manuallyStopped(context)
 
     /** Codes may come only from the user-enabled VRec Settings accessibility reader. */
     fun pair(context: Context, code: String, pairingPort: Int? = null) {
-        start(context)
+        val app = context.applicationContext
+        if (!canUseAdb(app)) return
+        start(app)
         val adb = observedCore ?: return
         val port = pairingPort?.takeIf { it in 1..65535 } ?: adb.state.value.pairingPort ?: return
         scope.launch {
-            if (adb.pair(port, code)) {
-                status.value = snapshot(adb.state.value)
-                AdbLifecycle.requestRecovery(context.applicationContext, "automatic pairing completed")
-            }
+            if (canUseAdb(app) && observedCore === adb) adb.pair(port, code)
         }
     }
 
     fun retry(context: Context) {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return
         start(context, userInitiated = true)
     }
 
+    fun retryAutomatically(context: Context) {
+        val app = context.applicationContext
+        if (!canUseAdb(app)) return
+        start(app)
+        val adb = observedCore ?: return
+        scope.launch { if (canUseAdb(app) && observedCore === adb) adb.retry(auto = true) }
+    }
+
     fun promoteVerifiedShellToTcp(context: Context) {
-        if (AdbLifecycle.quitting ||
+        val app = context.applicationContext
+        if (!canUseAdb(app) ||
             com.vrec.app.calls.CallMonitor.hasLiveCall() ||
             com.vrec.app.recording.AdbFallbackNotice.enhancedActive.value) return
-        scope.launch { SharedAdbHostAdapter.core(context).retry(auto = true) }
+        scope.launch { if (canUseAdb(app)) SharedAdbHostAdapter.core(app).retry(auto = true) }
     }
 
     fun openSettings(context: Context) {

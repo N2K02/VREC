@@ -43,7 +43,8 @@ object AdbSelfRecovery {
 
     /** True when restore is opted in and could act on this phone (for UI and scheduling). */
     fun canSelfRestore(context: Context): Boolean =
-        AdbUserChoices.restoreAfterRestart(context) && Build.VERSION.SDK_INT >= 30 &&
+        ConnectionBackend.active == ConnectionBackend.ADB &&
+            AdbUserChoices.restoreAfterRestart(context) && Build.VERSION.SDK_INT >= 30 &&
             hasSecureSettings(context) && ExperimentalRecording.wirelessWasPaired(context) &&
             ExperimentalRecording.recoveryAuthorization(context).allowed
 
@@ -55,6 +56,7 @@ object AdbSelfRecovery {
      * session; the grant is checked with PackageManager afterwards, never assumed.
      */
     suspend fun grantSecureSettings(context: Context): Boolean {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return false
         if (hasSecureSettings(context)) return true
         if (!AdbUserChoices.restoreAfterRestart(context)) return false
         AdbTransport.exec("pm grant ${context.packageName} $SECURE_SETTINGS", timeoutMs = 10_000)
@@ -65,6 +67,7 @@ object AdbSelfRecovery {
 
     /** When the user turns restore off: give the permission back (needs the verified shell). */
     suspend fun revokeSecureSettings(context: Context): Boolean {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return false
         if (!hasSecureSettings(context)) return true
         val link = ExperimentalRecording.status.value
         if (!link.connected || link.shellUid != 2000) return false
@@ -117,6 +120,7 @@ object AdbSelfRecovery {
      * recording helper answering. A failed attempt stops discovery.
      */
     suspend fun restoreWireless(context: Context, verifyTimeoutMs: Long = 25_000L): RestoreOutcome {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return RestoreOutcome.NOT_ELIGIBLE
         val app = context.applicationContext
         val verdict = RestoreDecision.decide(inputs(app))
         outcomeFor(verdict)?.let { return it }
@@ -130,7 +134,7 @@ object AdbSelfRecovery {
             Log.i("ADB restore: Wireless debugging re-enabled after restart; waiting for verified reconnect")
         }
         // Restore has its own backoff, so bypass the discovery throttle here.
-        LocalWirelessAdb.start(app, userInitiated = true)
+        LocalWirelessAdb.retryAutomatically(app)
         val deadline = SystemClock.elapsedRealtime() + verifyTimeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
             delay(1_000L)

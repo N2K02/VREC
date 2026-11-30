@@ -635,6 +635,10 @@ object ExperimentalCaptureDaemon {
         }
 
     /** Imports only fully muxed files and only deletes the shell copy on success. */
+    /** Keep shell imports from colliding with validated local backup publication. */
+    internal suspend fun <T> coordinateRecordingImport(block: suspend () -> T): T =
+        importMutex.withLock { block() }
+
     suspend fun collect(context: Context): Result<Int> = withContext(Dispatchers.IO) {
         importMutex.withLock {
         runCatching {

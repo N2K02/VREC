@@ -73,7 +73,7 @@ class HelperRepairEndToEndContractTest {
         assertTrue(grants.contains("catch (cancelled: CancellationException)"))
         assertTrue(grants.contains("Android permission setup incomplete"))
         assertTrue(grants.contains("restricted call-log access"))
-        assertTrue(panel.contains("All listed Android permissions are granted."))
+        assertTrue(panel.contains("Required Android access is granted."))
         assertTrue(panel.contains("helper is a separate service"))
         assertTrue(panel.contains("launcher.launch(runtime!!)"))
     }

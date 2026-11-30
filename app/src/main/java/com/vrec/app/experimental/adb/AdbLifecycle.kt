@@ -53,7 +53,7 @@ object AdbLifecycle {
     @Synchronized fun startBackground(context: Context) {
         val app = context.applicationContext
         // A boot receiver or WorkManager must not undo a deliberate Quit.
-        if (AdbUserChoices.manuallyStopped(app)) return
+        if (AdbUserChoices.manuallyStopped(app) || ConnectionBackend.needsInitialChoice(app)) return
         quitting = false
         // Preserve automatic TLS discovery previously triggered in Application,
         // but only AFTER an authorized entry point (Activity or enabled boot
@@ -87,7 +87,7 @@ object AdbLifecycle {
                 .onFailure { Log.w("ADB watchdog cancel unavailable", it) }
             requestRecovery(app, "app opened")
         }
-        if (wifiCallback == null) {
+        if (ConnectionBackend.active == ConnectionBackend.ADB && wifiCallback == null) {
             val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -128,7 +128,7 @@ object AdbLifecycle {
     /** Boot, user-unlock and package-replaced starts are safe to request repeatedly. */
     fun requestRecovery(context: Context, reason: String) {
         val app = context.applicationContext
-        if (quitting || AdbUserChoices.manuallyStopped(app)) return
+        if (quitting || AdbUserChoices.manuallyStopped(app) || ConnectionBackend.needsInitialChoice(app)) return
         scope.launch { recover(app, reason) }
     }
 
@@ -185,7 +185,8 @@ object AdbLifecycle {
         if (quitting) return
         try {
             recoveryMutex.withLock {
-                if (!quitting && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                if (!quitting && !ConnectionBackend.needsInitialChoice(app) &&
+                    kotlinx.coroutines.currentCoroutineContext().isActive) {
                     val healthy = AdbHelperAutoRecovery.check(app)
                     if (healthy && !quitting) {
                         // Rebuild transient UI on process start, and reconcile
@@ -241,6 +242,7 @@ object AdbLifecycle {
         withContext(NonCancellable + Dispatchers.IO) {
             transportMutex.withLock { AdbTransport.close() }
             SharedAdbHostAdapter.shutdown()
+            ShizukuHostAdapter.shutdown()
             ExperimentalRecording.refreshConnectionStatus()
         }
         Log.i("Quit: background ADB recovery, discovery and listeners stopped")

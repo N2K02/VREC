@@ -32,7 +32,8 @@ object AdbForegroundSetup {
      * Rapid taps are ignored rather than queueing multiple authorization runs.
      */
     fun begin(context: Context): Boolean {
-        if (AdbLifecycle.quitting || !starting.compareAndSet(false, true)) return false
+        if (AdbLifecycle.quitting || ConnectionBackend.needsInitialChoice(context) ||
+            !starting.compareAndSet(false, true)) return false
         busy.value = true
         lastOutcome.value = null
         val requestGeneration = generation.get()
@@ -61,6 +62,7 @@ object AdbForegroundSetup {
 
     /** Quit stops any explicit setup, without destroying the reusable app scope. */
     fun shutdown() {
+        ShizukuPermissionSetup.cancel()
         generation.incrementAndGet()
         scope.coroutineContext.cancelChildren()
         busy.value = false
@@ -78,6 +80,14 @@ object AdbForegroundSetup {
     suspend fun startOrRepair(context: Context): Outcome {
         val app = context.applicationContext
         if (AdbLifecycle.quitting) return Outcome.USER_ACTION_REQUIRED
+        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+            val result = AdbLifecycle.coordinateSetup {
+                ExperimentalRecording.connectShizuku(app, automatic = false)
+            }
+            LocalAdbMiddleware.lastSetupFailed.value = result.isFailure
+            LocalAdbMiddleware.message.value = ExperimentalRecording.status.value.message
+            return if (result.isSuccess) Outcome.HELPER_READY else Outcome.USER_ACTION_REQUIRED
+        }
         val wireless = LocalWirelessAdb.status.value
         val paired = wireless.paired || ExperimentalRecording.wirelessWasPaired(app)
         if (Routing.next(wireless.connectPort, paired) == Routing.Next.RETRY_PAIRED_WIRELESS) {

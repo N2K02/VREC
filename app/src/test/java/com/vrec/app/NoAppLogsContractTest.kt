@@ -10,7 +10,7 @@ class NoAppLogsContractTest {
         assertFalse(ui.contains("onOpenLog"))
         assertFalse(ui.contains("headlineContent = { Text(\"Logs\") }"))
         assertFalse(ui.contains("headlineContent = { Text(\"ADB diagnostics\") }"))
-        assertTrue(ui.contains("headlineContent = { Text(\"About & updates\") }"))
+        assertTrue(ui.contains("headlineContent = { Text(SettingsDestination.UPDATES.title) }"))
         assertFalse(src("app/src/main/java/com/vrec/app/MainActivity.kt").contains("Screen.LOG"))
     }
     @Test fun redactToLogcatWithoutPersistingPrivateJournals() {

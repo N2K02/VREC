@@ -6,6 +6,8 @@ import com.vrec.app.Log
 import com.vrec.app.Prefs
 import com.vrec.app.experimental.adb.AdbFailure
 import com.vrec.app.experimental.adb.AdbFailurePolicy
+import com.vrec.app.experimental.adb.ConnectionBackend
+import com.vrec.app.experimental.adb.ShizukuHostAdapter
 import com.vrec.app.experimental.adb.AdbLifecycle
 import com.vrec.app.experimental.adb.AdbRecoveryBackoff
 import com.vrec.app.experimental.adb.AdbRecoveryPolicy
@@ -80,8 +82,35 @@ object AdbHelperAutoRecovery {
         }
     }
 
+    private val shizukuBackoff = AdbRecoveryBackoff()
+
+    private suspend fun recoverShizuku(app: Context): Outcome {
+        if (AdbPrivilegedApiHelper.reconnect(app)) {
+            ExperimentalCaptureDaemon.collect(app)
+            lastOutcome.value = Outcome.HELPER_RUNNING
+            return Outcome.HELPER_RUNNING
+        }
+        if (!Prefs.recordingEnabled(app) || !ExperimentalRecording.recoveryAuthorization(app).allowed ||
+            !ShizukuHostAdapter.hasShellAccess() || ExperimentalRecording.status.value.busy)
+            return Outcome.SKIPPED
+        val now = SystemClock.elapsedRealtime()
+        if (!shizukuBackoff.allowed(now)) return Outcome.BACKING_OFF
+        val restored = AdbLifecycle.coordinateSetup {
+            ExperimentalRecording.connectShizuku(app, automatic = true).isSuccess
+        }
+        if (!restored) {
+            shizukuBackoff.onFailure(SystemClock.elapsedRealtime())
+            record(Outcome.FAILED, "Shizuku recorder recovery failed; open connection settings")
+            return Outcome.FAILED
+        }
+        shizukuBackoff.onSuccess()
+        record(Outcome.HELPER_RUNNING, "Recorder recovered through Shizuku")
+        return Outcome.HELPER_RUNNING
+    }
+
     private suspend fun attempt(app: Context): Outcome {
         if (AdbLifecycle.quitting) return Outcome.SKIPPED
+        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) return recoverShizuku(app)
         if (AdbPrivilegedApiHelper.reconnect(app)) {
             ExperimentalCaptureDaemon.collect(app)
             // One-time upgrade of an already authorized TLS shell: don't
