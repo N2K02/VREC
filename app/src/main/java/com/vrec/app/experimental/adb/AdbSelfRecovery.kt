@@ -134,7 +134,7 @@ object AdbSelfRecovery {
             Log.i("ADB restore: Wireless debugging re-enabled after restart; waiting for verified reconnect")
         }
         // Restore has its own backoff, so bypass the discovery throttle here.
-        LocalWirelessAdb.start(app, userInitiated = true)
+        LocalWirelessAdb.retryAutomatically(app)
         val deadline = SystemClock.elapsedRealtime() + verifyTimeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
             delay(1_000L)

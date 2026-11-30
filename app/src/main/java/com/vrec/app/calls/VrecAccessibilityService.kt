@@ -69,7 +69,7 @@ class VrecAccessibilityService : AccessibilityService() {
     }
 
     private fun schedulePairingWindowRead() {
-        if (!AdbUserChoices.autoPairCode(this)) return
+        if (!AdbUserChoices.autoPairCode(this) || !LocalWirelessAdb.canUseAdb(this)) return
         pairingHandler.removeCallbacks(pairingWindowRead)
         // Android 17 may render the code AFTER its last accessibility event.
         // Poll only briefly, only while the pairing port is present, and only
@@ -89,6 +89,7 @@ class VrecAccessibilityService : AccessibilityService() {
 
     /** Read only the foreground Android Settings pairing dialog (never other apps). */
     private fun tryPairingFromSettingsWindow(): Boolean {
+        if (!LocalWirelessAdb.canUseAdb(this)) return false
         val state = LocalWirelessAdb.status.value
         if (state.pairing) return true
         val root = rootInActiveWindow ?: return false

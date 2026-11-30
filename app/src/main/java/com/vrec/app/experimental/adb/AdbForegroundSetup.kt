@@ -62,6 +62,7 @@ object AdbForegroundSetup {
 
     /** Quit stops any explicit setup, without destroying the reusable app scope. */
     fun shutdown() {
+        ShizukuPermissionSetup.cancel()
         generation.incrementAndGet()
         scope.coroutineContext.cancelChildren()
         busy.value = false

@@ -11,6 +11,17 @@ internal object VrecQuitSafety {
     fun canQuitWithoutHelper(priorAuthorization: Boolean, helperReady: Boolean): Boolean =
         !priorAuthorization && !helperReady
 
+    /** Call after the old transport has stopped; do not rearm on failed activation. */
+    fun finishBackendSwitch(
+        recordingWasEnabled: Boolean,
+        activateBackend: () -> Boolean,
+        restoreRecordingPreference: () -> Unit,
+    ): Boolean {
+        if (!activateBackend()) return false
+        if (recordingWasEnabled) restoreRecordingPreference()
+        return true
+    }
+
     /** Stages are ordered; failure short-circuits and preserves the ADB connection. */
     suspend fun sequence(
         stopCapture: suspend () -> Boolean,

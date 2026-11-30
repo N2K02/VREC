@@ -18,6 +18,7 @@ import com.vrec.app.experimental.adb.AdbForegroundSetup
 import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.adb.LocalAdbMiddleware
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
+import com.vrec.app.experimental.adb.ShizukuPermissionSetup
 import rikka.shizuku.Shizuku
 
 /** Identical Shizuku connection screen in N2K02 apps; no cached grant is trusted. */
@@ -26,7 +27,10 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(Unit) {
-        val received = Shizuku.OnBinderReceivedListener { revision++ }
+        val received = Shizuku.OnBinderReceivedListener {
+            revision++
+            ShizukuPermissionSetup.resumeAuthorizedSetup(context)
+        }
         val dead = Shizuku.OnBinderDeadListener { revision++ }
         val granted = Shizuku.OnRequestPermissionResultListener { _, _ -> revision++ }
         Shizuku.addBinderReceivedListenerSticky(received)
@@ -38,7 +42,8 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
             Shizuku.removeRequestPermissionResultListener(granted)
         }
     }
-    val state = remember(revision) {
+    val resumeTick = rememberOnResumeTick()
+    val state = remember(revision, resumeTick) {
         val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val allowed = alive && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -100,7 +105,7 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                     }, modifier = Modifier.fillMaxWidth()) { Text("Open Shizuku") }
                 } else if (!allowed) {
                     Button(onClick = {
-                        runCatching { Shizuku.requestPermission(2902) }
+                        ShizukuPermissionSetup.request(context)
                     }, modifier = Modifier.fillMaxWidth()) { Text("Grant Shizuku access") }
                 }
                 if (!allowed) {

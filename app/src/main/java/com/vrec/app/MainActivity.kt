@@ -122,6 +122,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_OPEN_ADB_SETUP = "com.vrec.app.action.OPEN_ADB_SETUP"
+        private const val REQUEST_ADB_LOCAL_NETWORK = 3701
     }
 
     private var openAdbSetup by mutableStateOf(false)
@@ -135,6 +136,9 @@ class MainActivity : ComponentActivity() {
         openAdbSetup = intent?.action == ACTION_OPEN_ADB_SETUP
         // Opening VRec after Quit resumes background ADB recovery.
         if (savedInstanceState == null) {
+            if (com.vrec.app.experimental.adb.AdbLifecycle.quitting) {
+                AdbPrivilegedApiHelper.resumeStarts()
+            }
             com.vrec.app.experimental.adb.AdbUserChoices.setManuallyStopped(applicationContext, false)
             com.vrec.app.experimental.adb.AdbUserChoices.markUserOpenedThisBoot(applicationContext)
         }
@@ -152,7 +156,21 @@ class MainActivity : ComponentActivity() {
         // Keep this explicit: Android 17 may gate even this-phone ADB discovery.
         if (dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(this) &&
             !dev.n2k02.adb.core.AdbNetworkAccess.granted(this)) {
-            requestPermissions(arrayOf(dev.n2k02.adb.core.AdbNetworkAccess.PERMISSION), 3701)
+            requestPermissions(arrayOf(dev.n2k02.adb.core.AdbNetworkAccess.PERMISSION), REQUEST_ADB_LOCAL_NETWORK)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQUEST_ADB_LOCAL_NETWORK ||
+            ConnectionBackend.active != ConnectionBackend.ADB ||
+            ConnectionBackend.needsInitialChoice(this) || isFinishing) return
+        val permissionIndex = permissions.indexOf(dev.n2k02.adb.core.AdbNetworkAccess.PERMISSION)
+        if (grantResults.getOrNull(permissionIndex) == PackageManager.PERMISSION_GRANTED &&
+            dev.n2k02.adb.core.AdbNetworkAccess.granted(this)) {
+            // Network access permits discovery only. The helper still waits for
+            // successful Android authorization and a live UID-2000 shell.
+            com.vrec.app.experimental.adb.AdbForegroundSetup.begin(this)
         }
     }
 
@@ -165,6 +183,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         LiveUpdater.onResume(this)
+        com.vrec.app.experimental.adb.ShizukuPermissionSetup.resumeAuthorizedSetup(this)
         // AdbLifecycle owns recovery; do not launch a competing 30-second loop.
     }
 }
@@ -192,6 +211,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                 } else {
                     screen = Screen.SETTINGS
                     settingsSection = "ADB connection"
+                    com.vrec.app.experimental.adb.ShizukuPermissionSetup.resumeAuthorizedSetup(quitContext)
                 }
                 com.vrec.app.experimental.adb.AdbLifecycle.startBackground(quitContext.applicationContext)
             } else {
@@ -310,6 +330,18 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                                 quitScope.launch {
                                     val app = quitContext.applicationContext
                                     try {
+                                        // Drain any app-owned helper start already in progress and
+                                        // prevent new starts while checking whether the recorder is idle.
+                                        AdbPrivilegedApiHelper.pauseStartsForShutdown()
+                                        if (!VrecQuitSafety.idle(
+                                                RecordingService.state.value,
+                                                AdbFallbackNotice.enhancedActive.value,
+                                                CallMonitor.isRecording || CallMonitor.hasLiveCall())) {
+                                            RecordingFailureNotice.warn(app,
+                                                "Recording is active. Finish the call and save its audio before quitting.")
+                                            return@launch
+                                        }
+                                        val recordingWasEnabled = Prefs.recordingEnabled(app)
                                         // A failed probe is unknown, not evidence of a stopped recorder.
                                         val helperConnected = ExperimentalCaptureDaemon.probe(app)
                                         val stopped = if (!helperConnected) {
@@ -318,18 +350,21 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                                                     .recoveryAuthorization(app).allowed,
                                                 ExperimentalCaptureDaemon.ready.value)
                                         } else {
-                                            val previous = Prefs.recordingEnabled(app)
-                                            Prefs.setRecordingEnabled(app, false)
-                                            val confirmed = VrecQuitSafety.sequence(
-                                                stopCapture = { ExperimentalCaptureDaemon.setMode(app, false) },
-                                                importCompleted = { ExperimentalCaptureDaemon.collect(app).isSuccess },
-                                                quitHelper = {
-                                                    ExperimentalCaptureDaemon.quit(app) ==
-                                                        ExperimentalCaptureDaemon.QuitResult.STOPPED
-                                                },
-                                            )
-                                            if (!confirmed) Prefs.setRecordingEnabled(app, previous)
-                                            confirmed
+                                            var confirmed = false
+                                            try {
+                                                Prefs.setRecordingEnabled(app, false)
+                                                confirmed = VrecQuitSafety.sequence(
+                                                    stopCapture = { ExperimentalCaptureDaemon.setMode(app, false) },
+                                                    importCompleted = { ExperimentalCaptureDaemon.collect(app).isSuccess },
+                                                    quitHelper = {
+                                                        ExperimentalCaptureDaemon.quit(app) ==
+                                                            ExperimentalCaptureDaemon.QuitResult.STOPPED
+                                                    },
+                                                )
+                                                confirmed
+                                            } finally {
+                                                if (!confirmed) Prefs.setRecordingEnabled(app, recordingWasEnabled)
+                                            }
                                         }
                                         if (!stopped) {
                                             RecordingFailureNotice.warn(app,
@@ -342,8 +377,13 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                                         LiveUpdater.controller.cancel()
                                         RecordingFailureNotice.dismiss(app)
                                         com.vrec.app.experimental.adb.AdbLifecycle.quit(app)
-                                        if (selectedForNextOpen != null &&
-                                            !ConnectionBackend.activateAfterQuit(app, selectedForNextOpen)) {
+                                        // Quit stays stopped. A successful backend switch only
+                                        // restores the saved setting; it does not start either helper.
+                                        if (selectedForNextOpen != null && !VrecQuitSafety.finishBackendSwitch(
+                                                recordingWasEnabled = recordingWasEnabled,
+                                                activateBackend = { ConnectionBackend.activateAfterQuit(app, selectedForNextOpen) },
+                                                restoreRecordingPreference = { Prefs.setRecordingEnabled(app, true) },
+                                            )) {
                                             RecordingFailureNotice.warn(app, "Could not save the connection choice. Reopen VREC to retry.")
                                         }
                                         (quitContext as? ComponentActivity)?.finishAndRemoveTask()
@@ -354,6 +394,9 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                                         RecordingFailureNotice.warn(app,
                                             "Could not finish saving and stopping the recorder. Review the recorder status before quitting.")
                                     } finally {
+                                        if (!com.vrec.app.experimental.adb.AdbLifecycle.quitting) {
+                                            AdbPrivilegedApiHelper.resumeStarts()
+                                        }
                                         quitting = false
                                     }
                                 }

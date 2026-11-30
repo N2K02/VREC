@@ -1,6 +1,7 @@
 package com.vrec.app.experimental.adb
 
 import android.content.Context
+import android.os.SystemClock
 import dev.n2k02.adb.core.AdbCore
 import dev.n2k02.adb.core.AdbCoreRegistry
 import dev.n2k02.adb.core.AdbHostHooks
@@ -19,10 +20,16 @@ import dev.n2k02.adb.core.LocalAdbDiscovery
 internal object SharedAdbHostAdapter {
     @Volatile private var active: AdbCore? = null
 
-    fun core(context: Context): AdbCore = active ?: synchronized(this) {
-        active ?: create(context.applicationContext).also {
-            active = it
-            AdbCoreRegistry.install(it)
+    fun core(context: Context): AdbCore {
+        check(ConnectionBackend.active == ConnectionBackend.ADB &&
+            !ConnectionBackend.needsInitialChoice(context)) {
+            "ADB is not the confirmed active connection backend"
+        }
+        return active ?: synchronized(this) {
+            active ?: create(context.applicationContext).also {
+                active = it
+                AdbCoreRegistry.install(it)
+            }
         }
     }
 
@@ -39,9 +46,22 @@ internal object SharedAdbHostAdapter {
             val existing = AdbIdentity.getOrCreate(ctx)
             CoreIdentity(existing.privateKey, existing.certificate)
         }
+        val setupWindow = AdbExplicitSetupWindow()
         return AdbCore(
-            LibAdbWire(app, identity, "VREC"), Choices(app), LocalAdbDiscovery(app),
+            LibAdbWire(app, identity, "VREC"), Choices(app, setupWindow), LocalAdbDiscovery(app),
             object : AdbHostHooks {
+                override suspend fun onVerifiedShell() {
+                    // The core emits this only for the final live shell, after
+                    // any TLS -> TCP promotion. A pairing code alone is not enough.
+                    val verifiedCore = current() ?: return
+                    AdbLifecycle.coordinateSetup {
+                        if (current() === verifiedCore)
+                            ExperimentalRecording.finishVerifiedAdbSetup(
+                                app, explicitSetup = setupWindow.consume(SystemClock.elapsedRealtime()),
+                            )
+                    }
+                }
+
                 override suspend fun onRestoreAfterRestartChanged(enabled: Boolean) {
                     if (enabled) AdbSelfRecovery.grantSecureSettings(app)
                     else AdbSelfRecovery.revokeSecureSettings(app)
@@ -50,7 +70,10 @@ internal object SharedAdbHostAdapter {
         )
     }
 
-    private class Choices(private val app: Context) : AdbPreferenceStore {
+    private class Choices(
+        private val app: Context,
+        private val setupWindow: AdbExplicitSetupWindow,
+    ) : AdbPreferenceStore {
         private val timestamps = app.getSharedPreferences("vrec_adb_user_choices", Context.MODE_PRIVATE)
         override fun enabled(option: AdbOption) = when (option) {
             AdbOption.AUTO_PAIR -> AdbUserChoices.autoPairCode(app)
@@ -72,7 +95,13 @@ internal object SharedAdbHostAdapter {
             }
         }
         override fun manuallyStopped() = AdbUserChoices.manuallyStopped(app)
-        override fun setManuallyStopped(stopped: Boolean) = AdbUserChoices.setManuallyStopped(app, stopped)
+        override fun setManuallyStopped(stopped: Boolean) {
+            // In adb-core, only an explicit Retry or a user-started pairing
+            // reaches this method with false. Automated retries stay automatic.
+            if (stopped) setupWindow.clear()
+            else setupWindow.open(SystemClock.elapsedRealtime())
+            AdbUserChoices.setManuallyStopped(app, stopped)
+        }
         override fun lastTlsPort() = AdbUserChoices.lastVerifiedPort(app)
         override fun setLastTlsPort(port: Int) = AdbUserChoices.rememberVerifiedPort(app, port)
         override fun lastVerifiedAt() = timestamps.getLong("core_verified_at", 0L)

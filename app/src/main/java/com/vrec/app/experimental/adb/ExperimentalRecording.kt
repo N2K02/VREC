@@ -172,6 +172,62 @@ object ExperimentalRecording {
         }
     }
 
+    /**
+     * Complete first setup from the shared core (pairing, shell authorization or
+     * Retry), even with recording off. Completion never turns recording on.
+     * The host calls this inside the same coordinator used by foreground/recovery.
+     */
+    internal suspend fun finishVerifiedAdbSetup(context: Context, explicitSetup: Boolean) {
+        val app = context.applicationContext
+        val alreadyAuthorized = recoveryAuthorization(app).allowed
+        val recoveryDisabled = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .contains(AUTO_RECOVERY_KEY) && !alreadyAuthorized
+        fun eligible() = VerifiedAdbSetupPolicy.permits(
+            backendConfirmed = !ConnectionBackend.needsInitialChoice(app),
+            adbSelected = ConnectionBackend.active == ConnectionBackend.ADB,
+            stopped = AdbLifecycle.quitting || AdbUserChoices.manuallyStopped(app),
+            setupBusy = status.value.busy,
+            recoveryDisabled = recoveryDisabled,
+            previouslyAuthorized = alreadyAuthorized,
+            recordingEnabled = Prefs.recordingEnabled(app),
+            explicitSetup = explicitSetup,
+        )
+        if (!eligible()) return
+        val core = SharedAdbHostAdapter.current() ?: return
+        val verified = catchingNonCancellation { verifyShellUid() }.getOrNull() == 2000
+        if (!verified || !eligible()) return
+        val shell = core.state.value
+        if (!shell.connected || SharedAdbHostAdapter.current() !== core) return
+        val tcp = when (shell.transport) {
+            dev.n2k02.adb.core.AdbTransportMode.LOCAL_TCP_5555 -> true
+            dev.n2k02.adb.core.AdbTransportMode.WIRELESS_TLS -> false
+            else -> return
+        }
+        // A new live authorization supersedes an earlier timeout/denial.
+        allowManualRetry()
+        status.value = Status(
+            connected = true, shellUid = 2000, tcpPortOpen = tcp,
+            activePort = if (tcp) 5555 else AdbUserChoices.lastVerifiedPort(app),
+            activeTransport = if (tcp) "TCP" else "TLS",
+            busy = true, message = "Android shell UID 2000 verified. Starting recording helper…",
+        )
+        try {
+            val result = if (AdbPrivilegedApiHelper.reconnect(app)) Result.success(Unit)
+                else startHelperTyped(app, manualRepair = false)
+            status.value = status.value.copy(message = result.fold(
+                onSuccess = { "Recording helper ready." },
+                onFailure = { "Shell UID 2000 verified, but recorder helper failed: ${it.message}" },
+            ))
+            if (result.isSuccess && !AdbLifecycle.quitting && !AdbUserChoices.manuallyStopped(app)) {
+                if (tcp) rememberVerifiedTcp(app) else rememberVerifiedWireless(app)
+            } else if (result.isFailure) {
+                com.vrec.app.recording.RecordingFailureNotice.helperStartFailed(app)
+            }
+        } finally {
+            status.value = status.value.copy(busy = false)
+        }
+    }
+
     /** Connect only to USB-bootstrapped localhost TCP/5555, never external hosts. */
     suspend fun connect(context: Context, automatic: Boolean = false): Result<Int> {
         if (ConnectionBackend.active != ConnectionBackend.ADB)

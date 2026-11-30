@@ -36,6 +36,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.vrec.app.experimental.adb.ShizukuPermissionSetup
 import rikka.shizuku.Shizuku
 
 /** The Home dashboard reports live binder permission, not cached pairing history. */
@@ -58,7 +59,10 @@ internal fun ShizukuHomeCard(onManageAdb: () -> Unit) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(Unit) {
-        val received = Shizuku.OnBinderReceivedListener { revision++ }
+        val received = Shizuku.OnBinderReceivedListener {
+            revision++
+            ShizukuPermissionSetup.resumeAuthorizedSetup(context)
+        }
         val died = Shizuku.OnBinderDeadListener { revision++ }
         val granted = Shizuku.OnRequestPermissionResultListener { _, _ -> revision++ }
         Shizuku.addBinderReceivedListenerSticky(received)
@@ -70,7 +74,8 @@ internal fun ShizukuHomeCard(onManageAdb: () -> Unit) {
             Shizuku.removeRequestPermissionResultListener(granted)
         }
     }
-    val state = remember(revision) {
+    val resumeTick = rememberOnResumeTick()
+    val state = remember(revision, resumeTick) {
         val online = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val permission = online && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -159,12 +164,12 @@ internal fun ShizukuHomeCard(onManageAdb: () -> Unit) {
                 ) { Text("Open Shizuku") }
             } else if (!state.permissionGranted) {
                 Button(
-                    onClick = { runCatching { Shizuku.requestPermission(2902) } },
+                    onClick = { ShizukuPermissionSetup.request(context) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text("Grant Shizuku permission") }
             }
             FilledTonalButton(onClick = onManageAdb, modifier = Modifier.fillMaxWidth()) {
-                Text(if (state.ready) "View ADB details" else "Manage ADB connection")
+                Text(if (state.ready) "View connection details" else "Set up Shizuku")
             }
             if (!state.permissionGranted) {
                 OutlinedButton(
