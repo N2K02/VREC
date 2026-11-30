@@ -2,6 +2,7 @@ package com.vrec.app.experimental.adb
 
 import java.io.File
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -51,9 +52,26 @@ class ShizukuPermissionAttemptTest {
         assertTrue(setup.indexOf("Shizuku.addRequestPermissionResultListener(listener)") in
             0 until setup.indexOf("Shizuku.requestPermission(code)"))
         assertTrue(setup.substringAfter("private fun onResult").contains("continueSetup(app)"))
-        assertTrue(setup.contains("AdbForegroundSetup.begin(app)"))
+        assertTrue(setup.contains("AdbForegroundSetup.begin(app, allowShizukuReplacement = false)"))
         assertTrue(read("experimental/adb/AdbForegroundSetup.kt")
             .substringAfter("fun shutdown").contains("ShizukuPermissionSetup.cancel()"))
+    }
+
+    @Test fun previouslyAuthorizedInactiveHelperCanStartWithoutRearmingRecordingOrForcingReplacement() {
+        val setup = read("experimental/adb/ShizukuPermissionSetup.kt")
+        val resume = setup.substringAfter("fun resumeAuthorizedSetup").substringBefore("private fun continueSetup")
+        assertTrue(resume.contains("if (!isCurrent(app)) return"))
+        assertTrue(resume.contains("if (ExperimentalCaptureDaemon.ready.value) return"))
+        assertTrue(resume.contains("ShizukuHostAdapter.hasShellAccess()"))
+        assertTrue(resume.contains("continueSetup(app)"))
+        assertFalse(resume.contains("recoveryAuthorization"))
+        assertFalse(resume.contains("recordingEnabled"))
+        val foreground = read("experimental/adb/AdbForegroundSetup.kt")
+        assertTrue(foreground.contains("manualRepair = allowShizukuReplacement"))
+        val recorder = read("experimental/adb/ExperimentalRecording.kt")
+            .substringAfter("fun connectShizuku").substringBefore("fun finishVerifiedAdbSetup")
+        assertTrue(recorder.contains("startHelperTyped(app, manualRepair = manualRepair)"))
+        assertFalse(recorder.contains("Prefs.setRecordingEnabled"))
     }
 
     @Test fun unbindingUsesShizukuDestroyProtocolAndValidatesShellCaller() {

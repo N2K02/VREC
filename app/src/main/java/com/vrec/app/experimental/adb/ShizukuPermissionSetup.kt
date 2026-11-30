@@ -3,6 +3,7 @@ package com.vrec.app.experimental.adb
 import android.content.Context
 import android.content.pm.PackageManager
 import com.vrec.app.Log
+import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
 import rikka.shizuku.Shizuku
 
 /** Process-owned so leaving a screen or rotating cannot lose the permission continuation. */
@@ -20,7 +21,10 @@ internal object ShizukuPermissionSetup {
     /** Existing authorization (including upgrades) does not show a new dialog. */
     @Synchronized fun resumeAuthorizedSetup(context: Context) {
         val app = context.applicationContext
-        if (!isCurrent(app) || ExperimentalRecording.recoveryAuthorization(app).allowed) return
+        if (!isCurrent(app)) return
+        // A previous successful setup persists across Quit or a backend switch.
+        // It is not evidence that the detached recorder is still running.
+        if (ExperimentalCaptureDaemon.ready.value) return
         if (ShizukuHostAdapter.hasShellAccess()) {
             continueSetup(app)
         } else {
@@ -29,7 +33,7 @@ internal object ShizukuPermissionSetup {
     }
 
     private fun continueSetup(app: Context) {
-        if (!continuedThisGrant && AdbForegroundSetup.begin(app)) continuedThisGrant = true
+        if (!continuedThisGrant && AdbForegroundSetup.begin(app, allowShizukuReplacement = false)) continuedThisGrant = true
     }
 
     @Synchronized fun request(context: Context) {

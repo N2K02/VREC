@@ -31,7 +31,7 @@ object AdbForegroundSetup {
      * An app-owned job prevents navigation from cancelling shell bootstrap.
      * Rapid taps are ignored rather than queueing multiple authorization runs.
      */
-    fun begin(context: Context): Boolean {
+    fun begin(context: Context, allowShizukuReplacement: Boolean = true): Boolean {
         if (AdbLifecycle.quitting || ConnectionBackend.needsInitialChoice(context) ||
             !starting.compareAndSet(false, true)) return false
         busy.value = true
@@ -40,7 +40,7 @@ object AdbForegroundSetup {
         val app = context.applicationContext
         scope.launch {
             try {
-                lastOutcome.value = startOrRepair(app)
+                lastOutcome.value = startOrRepair(app, allowShizukuReplacement)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -77,12 +77,12 @@ object AdbForegroundSetup {
             else Next.RESTORE_HELPER_OR_TCP
     }
 
-    suspend fun startOrRepair(context: Context): Outcome {
+    suspend fun startOrRepair(context: Context, allowShizukuReplacement: Boolean = true): Outcome {
         val app = context.applicationContext
         if (AdbLifecycle.quitting) return Outcome.USER_ACTION_REQUIRED
         if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
             val result = AdbLifecycle.coordinateSetup {
-                ExperimentalRecording.connectShizuku(app, automatic = false)
+                ExperimentalRecording.connectShizuku(app, automatic = false, manualRepair = allowShizukuReplacement)
             }
             LocalAdbMiddleware.lastSetupFailed.value = result.isFailure
             LocalAdbMiddleware.message.value = ExperimentalRecording.status.value.message
