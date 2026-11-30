@@ -72,11 +72,6 @@ object ExperimentalRecording {
         )
     }
 
-    internal fun hasVerifiedAdbPairing(context: Context): Boolean {
-        val authorization = recoveryAuthorization(context)
-        return authorization.allowed && (authorization.tcpVerified || wirelessWasPaired(context))
-    }
-
     private fun rememberVerifiedTcp(context: Context) {
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
             .putBoolean(AUTO_RECOVERY_KEY, true)

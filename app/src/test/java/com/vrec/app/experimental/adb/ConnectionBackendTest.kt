@@ -31,6 +31,24 @@ class ConnectionBackendTest {
         assertTrue(guard.contains("ConnectionBackend.needsInitialChoice(app)"))
     }
 
+    @Test fun onlyAnExplicitUnifiedChoiceSkipsOnboarding() {
+        assertTrue(ConnectionBackend.requiresExplicitChoice(null))
+        assertTrue(ConnectionBackend.requiresExplicitChoice("unknown"))
+        ConnectionBackend.entries.forEach { assertFalse(ConnectionBackend.requiresExplicitChoice(it.name)) }
+        val backend = source("experimental/adb/ConnectionBackend.kt")
+            .substringAfter("internal fun needsInitialChoice")
+            .substringBefore("internal fun confirmInitial")
+        assertTrue(backend.contains("requiresExplicitChoice(preferences(context).getString(KEY, null))"))
+        assertFalse(backend.contains("AdbPairing"))
+    }
+
+    @Test fun stagedSwitchUsesSaveableStateButActiveChoiceStillWaitsForQuit() {
+        val activity = source("MainActivity.kt")
+        assertTrue(activity.contains("var pendingBackend by rememberSaveable"))
+        val stage = activity.substringAfter("onBackendChoice = ").substringBefore("Screen.UPDATE")
+        assertFalse(stage.contains("activateAfterQuit"))
+    }
+
     @Test fun shizukuSetupAndRecoveryNeverFallThroughIntoAdb() {
         val foreground = source("experimental/adb/AdbForegroundSetup.kt")
             .substringAfter("suspend fun startOrRepair")

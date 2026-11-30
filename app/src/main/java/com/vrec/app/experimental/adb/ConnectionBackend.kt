@@ -18,8 +18,13 @@ enum class ConnectionBackend(val title: String) {
             active = fromStored(preferences(context).getString(KEY, null))
         }
 
+        // The two old variants shared preference names. A verified ADB flag is not
+        // proof of the last backend: a legacy Shizuku install could retain that flag.
+        internal fun requiresExplicitChoice(savedBackend: String?): Boolean =
+            entries.none { it.name == savedBackend }
+
         internal fun needsInitialChoice(context: Context): Boolean =
-            !preferences(context).contains(KEY) && !ExperimentalRecording.hasVerifiedAdbPairing(context)
+            requiresExplicitChoice(preferences(context).getString(KEY, null))
 
         /** No transport is started for a new install until the user confirms a choice. */
         internal fun confirmInitial(context: Context, next: ConnectionBackend): Boolean {

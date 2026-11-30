@@ -180,7 +180,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     val quitContext = LocalContext.current
     val quitScope = rememberCoroutineScope()
     var quitting by remember { mutableStateOf(false) }
-    var pendingBackend by remember { mutableStateOf<ConnectionBackend?>(null) }
+    var pendingBackend by rememberSaveable { mutableStateOf<ConnectionBackend?>(null) }
     var needsBackendChoice by remember { mutableStateOf(ConnectionBackend.needsInitialChoice(quitContext)) }
 
     if (needsBackendChoice) {
