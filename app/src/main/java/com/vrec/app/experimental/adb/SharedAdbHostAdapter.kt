@@ -60,6 +60,7 @@ internal object SharedAdbHostAdapter {
                                 app, explicitSetup = setupWindow.consume(SystemClock.elapsedRealtime()),
                             )
                     }
+                    ConnectionResilience.onVerifiedShell(app, verifiedCore)
                 }
 
                 override suspend fun onRestoreAfterRestartChanged(enabled: Boolean) {

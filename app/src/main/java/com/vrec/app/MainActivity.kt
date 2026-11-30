@@ -33,6 +33,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -62,6 +64,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -73,6 +76,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.vrec.app.calls.CallMonitor
 import com.vrec.app.recording.RecordingService
+import com.vrec.app.recording.RecordingStore
+import com.vrec.app.recording.RecordingLibraryStats
 import com.vrec.app.recording.AdbFallbackNotice
 import com.vrec.app.recording.RecordingFailureNotice
 import com.vrec.app.experimental.adb.LocalWirelessAdb
@@ -80,6 +85,8 @@ import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
 import com.vrec.app.experimental.daemon.AdbPrivilegedApiHelper
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.runtime.rememberCoroutineScope
 import com.vrec.app.ui.RecordingsList
 import com.vrec.app.experimental.adb.ConnectionBackend
@@ -276,11 +283,11 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                     ) {
                         listOf(
                             Triple(Screen.HOME, "Home", Icons.Rounded.Home),
+                            Triple(Screen.RECORDINGS, "Recordings", Icons.Rounded.Folder),
                             Triple(Screen.SETTINGS, "Settings", Icons.Rounded.Settings),
                         ).forEach { (destination, label, icon) ->
                             NavigationBarItem(
-                                selected = screen == destination ||
-                                    (destination == Screen.HOME && screen == Screen.RECORDINGS),
+                                selected = screen == destination,
                                 onClick = { navigateTo(destination) },
                                 icon = {
                                     if (destination == Screen.SETTINGS) {
@@ -549,6 +556,12 @@ private fun VrecRecordingMiniBar(state: RecordingService.State, onOpen: () -> Un
 @Composable
 private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> Unit) {
     val context = LocalContext.current
+    val libraryRevision by RecordingStore.revision.collectAsState()
+    val libraryStats by produceState<Result<RecordingLibraryStats>?>(null, context, libraryRevision) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { RecordingLibraryStats.from(RecordingStore.list(context)) }
+        }
+    }
     val backend = ConnectionBackend.active
     val ready = rememberReadiness()
     val recState by RecordingService.state.collectAsState()
@@ -653,7 +666,48 @@ private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> U
                 trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
                 colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
             )
+            RecordingLibraryStatBadges(libraryStats)
         }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RecordingLibraryStatBadges(result: Result<RecordingLibraryStats>?) {
+    val stats = result?.getOrNull()
+    val context = LocalContext.current
+    if (stats == null) {
+        Text(
+            if (result == null) "Loading statistics…" else "Statistics unavailable",
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        return
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        RecordingLibraryStatBadge("${stats.count} saved")
+        RecordingLibraryStatBadge("${stats.durationLabel()} · ${if (stats.hasUnknownDuration) "Known time" else "Total time"}")
+        RecordingLibraryStatBadge("${android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes)} · Audio")
+    }
+}
+
+@Composable
+private fun RecordingLibraryStatBadge(label: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+    ) {
+        Text(
+            text = label,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.labelMedium,
+        )
     }
 }
 

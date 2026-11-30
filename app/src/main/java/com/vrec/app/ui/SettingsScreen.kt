@@ -284,8 +284,12 @@ internal fun SettingsScreen(
             if (pendingBackend != null) {
                 Text("To switch to ${pendingBackend.title}, tap Quit, then reopen VREC. Setup and recording stay on the current backend until safe shutdown completes.")
             }
-            if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+            if (ConnectionBackend.needsInitialChoice(context)) {
+                Text("Confirm the connection method before managing access.")
+            } else if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
                 ShizukuSettingsPage()
+                Text("ADB pairing and USB debugging resilience for an external Shizuku server are managed by its host (LocalAdb or Shizuku).",
+                    style = MaterialTheme.typography.bodySmall)
             } else {
                 val networkAllowed = remember(resumeTick) {
                     !dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(context) ||
@@ -297,27 +301,26 @@ internal fun SettingsScreen(
                     }
                 }
                 LocalAdbHomeCard(recordingActive = methodLocked)
-                var advanced by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (advanced) "Hide ADB settings" else "Advanced ADB settings")
-                }
-                if (advanced) {
-                val shared = remember(context.applicationContext) {
-                    com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
-                }
-                dev.n2k02.adb.core.AdbPageLifecycle(shared)
-                dev.n2k02.adb.core.AdbConnectionSettingsPage(
-                        adb = shared,
-                        accessibilityEnabled = remember(resumeTick) {
-                            VrecAccessibilityService.isEnabled(context)
-                        },
-                        onOpenAccessibility = {
-                            context.startActivity(
-                                Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
-                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            )
-                        },
-                    )
+                if (!methodLocked) {
+                    val shared = remember(context.applicationContext) {
+                        com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
+                    }
+                    dev.n2k02.adb.core.AdbPageLifecycle(shared)
+                    dev.n2k02.adb.core.AdbConnectionSettingsPage(
+                            adb = shared,
+                            accessibilityEnabled = remember(resumeTick) {
+                                VrecAccessibilityService.isEnabled(context)
+                            },
+                            onOpenAccessibility = {
+                                context.startActivity(
+                                    Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
+                                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            },
+                        )
+                    com.vrec.app.experimental.adb.ConnectionResilienceCard(shared, resumeTick, enabled = !methodLocked)
+                } else {
+                    Text("ADB connection options are unavailable during a recording.", style = MaterialTheme.typography.bodySmall)
                 }
             }
             PermissionDashboardCard()
