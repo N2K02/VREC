@@ -297,11 +297,6 @@ internal fun SettingsScreen(
                     }
                 }
                 LocalAdbHomeCard(recordingActive = methodLocked)
-                var advanced by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (advanced) "Hide ADB settings" else "Advanced ADB settings")
-                }
-                if (advanced) {
                 val shared = remember(context.applicationContext) {
                     com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
                 }
@@ -318,7 +313,7 @@ internal fun SettingsScreen(
                             )
                         },
                     )
-                }
+                com.vrec.app.experimental.adb.ConnectionResilienceCard(shared, resumeTick, enabled = !methodLocked)
             }
             PermissionDashboardCard()
             Button(
