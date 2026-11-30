@@ -187,6 +187,7 @@ jobs:
           # production. Debug-only PR builds missed WorkDatabase_Impl startup
           # crashes caused by release shrinking.
           ./gradlew --no-daemon testDebugUnitTest assembleRelease -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX"
+          python3 scripts/verify-shizuku-service.py app/build/outputs/apk/release/app-release.apk
           cp "app/build/outputs/apk/release/app-release.apk" "${APK_NAME:-$APP-$VERSION}.apk"
 
       - name: Publish APK release
