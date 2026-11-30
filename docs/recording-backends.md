@@ -2,8 +2,8 @@
 
 The same APK supports **ADB** and **Shizuku**. These are two ways of authorizing the same VREC recorder, not two recorders. Existing settings and audio stay on the device. ADB remains the default; VREC does not switch or fall back automatically.
 
-1. Open **Settings → ADB connection → Connection backend** and choose a backend.
-2. Finish any active call, then use **Quit** in VREC and reopen the app. If safe shutdown cannot be confirmed, VREC does not apply the new choice.
+1. On first launch, choose **ADB** (preselected) or **Shizuku**, then tap **Continue** before granting access. To change it later, open **Settings → ADB connection → Connection backend**.
+2. When changing the backend later, finish any active call, then use **Quit** in VREC and reopen the app. If safe shutdown cannot be confirmed, VREC does not apply the new choice.
 3. For ADB, use the existing authorized ADB setup. For Shizuku, start a compatible server, grant VREC access, then tap **Start recording helper** in connection settings. Enable recording if desired.
 
 ## Before shipping to stable

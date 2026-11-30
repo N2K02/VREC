@@ -132,13 +132,6 @@ class MainActivity : ComponentActivity() {
         LiveUpdater.init(this)
         // Draw behind system bars; Scaffold/Material components apply safe system-bar insets.
         enableEdgeToEdge()
-        // Android 17 gates this-phone localhost discovery for target API 37.
-        // Android grants this only through its permission dialog.
-        if (ConnectionBackend.active == ConnectionBackend.ADB &&
-            dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(this) &&
-            !dev.n2k02.adb.core.AdbNetworkAccess.granted(this)) {
-            requestPermissions(arrayOf(dev.n2k02.adb.core.AdbNetworkAccess.PERMISSION), 3701)
-        }
         openAdbSetup = intent?.action == ACTION_OPEN_ADB_SETUP
         // Opening VRec after Quit resumes background ADB recovery.
         if (savedInstanceState == null) {
@@ -151,6 +144,15 @@ class MainActivity : ComponentActivity() {
             VrecTheme {
                 App(openAdbSetup = openAdbSetup, onAdbSetupHandled = { openAdbSetup = false })
             }
+        }
+    }
+
+    internal fun requestAdbNetworkAccess() {
+        if (ConnectionBackend.needsInitialChoice(this) || ConnectionBackend.active != ConnectionBackend.ADB) return
+        // Keep this explicit: Android 17 may gate even this-phone ADB discovery.
+        if (dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(this) &&
+            !dev.n2k02.adb.core.AdbNetworkAccess.granted(this)) {
+            requestPermissions(arrayOf(dev.n2k02.adb.core.AdbNetworkAccess.PERMISSION), 3701)
         }
     }
 
@@ -179,6 +181,25 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     val quitScope = rememberCoroutineScope()
     var quitting by remember { mutableStateOf(false) }
     var pendingBackend by remember { mutableStateOf<ConnectionBackend?>(null) }
+    var needsBackendChoice by remember { mutableStateOf(ConnectionBackend.needsInitialChoice(quitContext)) }
+
+    if (needsBackendChoice) {
+        com.vrec.app.ui.InitialConnectionChoice { selection ->
+            if (ConnectionBackend.confirmInitial(quitContext, selection)) {
+                needsBackendChoice = false
+                if (selection == ConnectionBackend.ADB) {
+                    (quitContext as? MainActivity)?.requestAdbNetworkAccess()
+                } else {
+                    screen = Screen.SETTINGS
+                    settingsSection = "ADB connection"
+                }
+                com.vrec.app.experimental.adb.AdbLifecycle.startBackground(quitContext.applicationContext)
+            } else {
+                RecordingFailureNotice.warn(quitContext, "Could not save the connection choice. Try again.")
+            }
+        }
+        return
+    }
 
     LaunchedEffect(openAdbSetup) {
         if (openAdbSetup) {

@@ -32,7 +32,8 @@ object AdbForegroundSetup {
      * Rapid taps are ignored rather than queueing multiple authorization runs.
      */
     fun begin(context: Context): Boolean {
-        if (AdbLifecycle.quitting || !starting.compareAndSet(false, true)) return false
+        if (AdbLifecycle.quitting || ConnectionBackend.needsInitialChoice(context) ||
+            !starting.compareAndSet(false, true)) return false
         busy.value = true
         lastOutcome.value = null
         val requestGeneration = generation.get()

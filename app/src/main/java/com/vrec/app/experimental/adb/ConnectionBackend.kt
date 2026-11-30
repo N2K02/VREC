@@ -18,9 +18,22 @@ enum class ConnectionBackend(val title: String) {
             active = fromStored(preferences(context).getString(KEY, null))
         }
 
+        internal fun needsInitialChoice(context: Context): Boolean =
+            !preferences(context).contains(KEY) && !ExperimentalRecording.hasVerifiedAdbPairing(context)
+
+        /** No transport is started for a new install until the user confirms a choice. */
+        internal fun confirmInitial(context: Context, next: ConnectionBackend): Boolean {
+            if (!needsInitialChoice(context)) return false
+            return save(context, next)
+        }
+
         /** Called only after the old helper and transports finished safe Quit. */
         internal fun activateAfterQuit(context: Context, next: ConnectionBackend): Boolean {
             if (!AdbLifecycle.quitting) return false
+            return save(context, next)
+        }
+
+        private fun save(context: Context, next: ConnectionBackend): Boolean {
             if (!preferences(context).edit().putString(KEY, next.name).commit()) return false
             active = next
             return true

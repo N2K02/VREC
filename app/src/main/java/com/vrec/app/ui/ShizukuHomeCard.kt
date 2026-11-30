@@ -161,7 +161,7 @@ internal fun ShizukuHomeCard(onManageAdb: () -> Unit) {
                 Button(
                     onClick = { runCatching { Shizuku.requestPermission(2902) } },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text("Grant ADB permission") }
+                ) { Text("Grant Shizuku permission") }
             }
             FilledTonalButton(onClick = onManageAdb, modifier = Modifier.fillMaxWidth()) {
                 Text(if (state.ready) "View ADB details" else "Manage ADB connection")

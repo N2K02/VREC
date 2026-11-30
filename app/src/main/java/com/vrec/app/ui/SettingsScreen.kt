@@ -274,6 +274,12 @@ fun SettingsScreen(
             if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
                 ShizukuSettingsPage()
             } else {
+                if (dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(context) &&
+                    !dev.n2k02.adb.core.AdbNetworkAccess.granted(context)) {
+                    TextButton(onClick = { (context as? com.vrec.app.MainActivity)?.requestAdbNetworkAccess() }) {
+                        Text("Allow local network access for ADB")
+                    }
+                }
                 val shared = remember(context.applicationContext) {
                     com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
                 }

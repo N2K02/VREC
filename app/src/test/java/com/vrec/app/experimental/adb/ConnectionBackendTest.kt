@@ -17,6 +17,20 @@ class ConnectionBackendTest {
         ConnectionBackend.entries.forEach { assertEquals(it, ConnectionBackend.fromStored(it.name)) }
     }
 
+    @Test fun setupPersistsTheChoiceBeforeAnyBackendPermissionOrRecovery() {
+        val onboarding = source("ui/InitialConnectionChoice.kt")
+        assertTrue(onboarding.contains("mutableStateOf(ConnectionBackend.ADB)"))
+        assertTrue(onboarding.contains("onContinue(choice)"))
+        val flow = source("MainActivity.kt").substringAfter("if (needsBackendChoice)")
+            .substringBefore("LaunchedEffect(openAdbSetup)")
+        val confirm = flow.indexOf("confirmInitial(quitContext, selection)")
+        assertTrue(confirm in 1 until flow.indexOf("requestAdbNetworkAccess()"))
+        assertTrue(confirm < flow.indexOf("AdbLifecycle.startBackground"))
+        assertTrue(flow.contains("if (selection == ConnectionBackend.ADB)"))
+        val guard = source("experimental/adb/AdbLifecycle.kt")
+        assertTrue(guard.contains("ConnectionBackend.needsInitialChoice(app)"))
+    }
+
     @Test fun shizukuSetupAndRecoveryNeverFallThroughIntoAdb() {
         val foreground = source("experimental/adb/AdbForegroundSetup.kt")
             .substringAfter("suspend fun startOrRepair")
