@@ -1,5 +1,6 @@
 package com.vrec.app.experimental.adb
 
+import java.io.File
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -27,5 +28,22 @@ class ConnectionResilienceTest {
         assertEquals(PairingTimeout.Outcome.FAILED, PairingTimeout.parse("error"))
         assertTrue(PairingTimeout.keepCommand().contains("settings put global adb_allowed_connection_time 0"))
         assertTrue(PairingTimeout.giveBackCommand().contains("settings delete global adb_allowed_connection_time"))
+    }
+    @Test fun nativeResilienceIsWiredIntoVerifiedShellAndQuit() {
+        fun source(path: String) = listOf(File(path), File("../$path")).first { it.isFile }.readText()
+        val settings = source("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt")
+        val lifecycle = source("app/src/main/java/com/vrec/app/experimental/adb/AdbLifecycle.kt")
+        val adapter = source("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt")
+        val policy = source("app/src/main/java/com/vrec/app/experimental/adb/ConnectionResilience.kt")
+        assertTrue(settings.contains("ConnectionResilienceCard("))
+        assertTrue(adapter.contains("ConnectionResilience.onVerifiedShell("))
+        assertTrue(lifecycle.contains("ConnectionResilience.syncWatch(app)"))
+        assertTrue(lifecycle.contains("ConnectionResilience.cancelWatch("))
+        assertTrue(policy.contains("getBoolean(SHIELD, false)"))
+        assertTrue(policy.contains("ConnectionBackend.active == ConnectionBackend.ADB"))
+        assertTrue(policy.contains("AdbUserChoices.manuallyStopped(app)"))
+        assertTrue(policy.contains("android.permission.WRITE_SECURE_SETTINGS"))
+        assertTrue(policy.contains("adb.execVerified("))
+        assertFalse(settings.contains("Advanced ADB settings"))
     }
 }
