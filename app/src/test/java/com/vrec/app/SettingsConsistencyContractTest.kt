@@ -17,7 +17,7 @@ class SettingsConsistencyContractTest {
         assertTrue(!menu.contains("RecordingMethodOption("))
         assertTrue(!menu.contains("Permissions & setup"))
         assertTrue("ADB connection submenu missing", menu.contains(
-            "Triple(\"ADB connection\", \"Automatic pairing, reboot recovery and network access\""))
+            "Triple(\"ADB connection\", \"Choose ADB or Shizuku and manage access\""))
         assertTrue("Updates footer missing", menu.contains("headlineContent = { Text(\"About & updates\") }"))
         val divider = menu.indexOf("HorizontalDivider()")
         val update = menu.indexOf("headlineContent = { Text(\"About & updates\") }")
@@ -30,6 +30,7 @@ class SettingsConsistencyContractTest {
             !source.contains("AdbDiagnosticsPage(shared)"))
         assertTrue("ADB preferences must be under their own submenu",
             source.contains("if (section == \"ADB connection\") {"))
+        assertTrue("Shizuku settings must keep their own permission flow", source.contains("ShizukuSettingsPage()"))
         assertTrue("ADB Settings must use the shared core",
             source.contains("dev.n2k02.adb.core.AdbConnectionSettingsPage("))
         assertTrue("Old ADB setting cards must be removed",
