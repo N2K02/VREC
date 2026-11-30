@@ -22,7 +22,7 @@ class AdbBrokenStreamRecoveryTest {
         val src = transportSource()
         assertTrue(src.contains("catch (cancelled: CancellationException)"))
         assertTrue(src.contains("throw cancelled"))
-        assertTrue(src.contains("ShizukuHostAdapter.current()?.disconnectIdle()"))
+        assertTrue(src.contains("SharedAdbHostAdapter.current()?.disconnectIdle()"))
         assertFalse(src.contains("AbsAdbConnectionManager"))
     }
 
@@ -39,7 +39,6 @@ class AdbBrokenStreamRecoveryTest {
             .first { it.isFile }.readText()
         assertTrue(build.contains("dev.n2k02:theme:0.1.15"))
         assertTrue(build.contains("dev.n2k02:updater:0.1.39"))
-        assertTrue(build.contains("dev.rikka.shizuku:api:13.1.5"))
-        assertFalse(build.contains("dev.n2k02:adb-core:"))
+        assertTrue(build.contains("dev.n2k02:adb-core:0.1.8"))
     }
 }

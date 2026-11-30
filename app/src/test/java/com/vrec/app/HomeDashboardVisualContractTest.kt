@@ -26,42 +26,53 @@ class HomeDashboardVisualContractTest {
         assertTrue(main.contains("RecordingMasterCard("))
         assertTrue(main.contains("enabled = recordingEnabled,"))
         assertTrue(main.contains("shellActive = enhancedActive,"))
-        assertTrue(main.contains("Screen.HOME -> HomeScreen("))
-        assertTrue(main.contains("onOpenAdb = {"))
+        assertTrue(main.contains("onOpenRecordings = { navigateTo(Screen.RECORDINGS) }"))
     }
 
     @Test fun homeCardsShareDistinctSurfacesAndReadableMetricColumns() {
         val main = read("app/src/main/java/com/vrec/app/MainActivity.kt")
         val adb = read("app/src/main/java/com/vrec/app/ui/AdbDashboard.kt")
         val access = read("app/src/main/java/com/vrec/app/ui/PermissionDashboardCard.kt")
-        val setup = read("app/src/main/java/com/vrec/app/ui/ShizukuHomeCard.kt")
+        val setup = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
         val palette = read("app/src/main/java/com/vrec/app/ui/HomePanelStyle.kt")
         assertTrue(palette.contains("Color(0xFF272C34)"))
         assertTrue(palette.contains("BorderStroke(1.dp, stroke)"))
         assertTrue(main.contains("HomePanelStyle.border(highlight = enabled)") ||
             main.contains("HomePanelStyle.border(highlight = ready && enabled)"))
-        assertTrue(setup.contains("ShizukuHomeStatus("))
-        assertTrue(setup.contains("HomeAccessMetric("))
+        assertTrue(adb.contains("FlowRow("))
+        assertTrue(adb.contains("contentDescription = "))
         assertTrue(access.contains("HomePanelStyle.border()"))
-        assertTrue(setup.contains("HomePanelStyle.border(highlight = state.ready)"))
-        assertTrue(access.contains("permissions.chunked(2)"))
-        assertTrue(access.contains("LinearProgressIndicator("))
+        assertTrue(setup.contains("HomePanelStyle.border()"))
+        assertTrue(access.contains("items.chunked(2)"))
+        assertTrue(access.contains("Optional features"))
         assertTrue(adb.contains("Stat(\"Connection\""))
         assertTrue(adb.contains("Stat(\"Shell UID\""))
     }
 
-    @Test fun compactHomeKeepsRecordingControlsAndDirectShizukuStatus() {
+    @Test fun compactHomeKeepsActionsAndMakesPortDetailsExpandable() {
         val main = read("app/src/main/java/com/vrec/app/MainActivity.kt")
-        val card = read("app/src/main/java/com/vrec/app/ui/ShizukuHomeCard.kt")
+        val adb = read("app/src/main/java/com/vrec/app/ui/AdbDashboard.kt")
+        val setup = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
         assertTrue(main.contains("RecordingMasterCard("))
         assertTrue(main.contains("ManualRecordingCard("))
-        assertTrue(main.contains("ShizukuHomeCard(onManageAdb = onOpenAdb)"))
-        assertFalse(main.contains("com.vrec.app.ui.LocalAdbHomeCard("))
-        assertTrue(card.contains("Shizuku.pingBinder()"))
-        assertTrue(card.contains("Shizuku.checkSelfPermission()"))
-        assertTrue(card.contains("Shizuku.getUid()"))
-        assertTrue(card.contains("Shizuku.requestPermission(2902)"))
-        assertTrue(card.contains("Get LocalADB · GitHub Releases"))
+        assertTrue(main.contains("Enable call recording"))
+        assertTrue(main.contains("Text(status.label"))
+        val compactManual = main.substringAfter("private fun ManualRecordingCard(")
+            .substringBefore("/** Live capture:")
+        assertTrue(compactManual.contains("modifier = Modifier.weight(1f)"))
+        assertTrue(compactManual.contains("FilledTonalButton("))
+        assertFalse(compactManual.contains("modifier = Modifier.fillMaxWidth(),\\n            ) {"))
+
+        assertTrue(main.contains("onEnabledChange = { enabled ->"))
+        assertTrue(adb.contains("Text(\"Start\")"))
+        assertTrue(adb.contains("Text(\"Stop\")"))
+        assertTrue(adb.contains("Text(\"Restart\")"))
+        assertTrue(adb.contains("Stat(\"Shell UID\""))
+        // The Home port detail card is intentionally removed; status remains in AdbDashboard.
+        assertFalse(setup.contains("ADB connection ports"))
+        assertFalse(setup.contains("portsExpanded"))
+        assertTrue(adb.contains("Stat(\"Connection\""))
+        assertTrue(adb.contains("Stat(\"Shell UID\""))
     }
 
     @Test fun manualCaptureAndADBOnlyLiveTransportRemainVisible() {
@@ -93,6 +104,6 @@ class HomeDashboardVisualContractTest {
         assertTrue(adb.contains("AdbLifecycle.coordinateSetup"))
         assertTrue(setup.contains("AdbForegroundSetup.begin(context)"))
         assertTrue(access.contains("tryGrant(label)"))
-        assertTrue(access.contains("PermissionDashboardPolicy.grantedCount"))
+        assertTrue(access.contains("PermissionDashboardPolicy.requiredForRecording"))
     }
 }

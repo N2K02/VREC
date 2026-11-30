@@ -38,11 +38,12 @@ object ExperimentalRecording {
     private const val PREFERENCES = "vrec_experimental_recorder"
     private const val METHOD_KEY = "recorder_method"
     private const val AUTO_RECOVERY_KEY = "auto_reconnect_after_verified_adb"
+    private const val VERIFIED_SHIZUKU_KEY = "verified_shizuku_recovery"
     private const val VERIFIED_TCP_KEY = "verified_tcp_adb"
     private const val VERIFIED_WIRELESS_KEY = "verified_wireless_adb"
 
     fun wirelessRecoveryAllowed(context: Context): Boolean =
-        wirelessWasPaired(context) && recoveryAuthorization(context).allowed
+        ConnectionBackend.active == ConnectionBackend.ADB && wirelessWasPaired(context) && recoveryAuthorization(context).allowed
 
     fun wirelessWasPaired(context: Context): Boolean =
         context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
@@ -62,21 +63,13 @@ object ExperimentalRecording {
 
     fun recoveryAuthorization(context: Context): RecoveryAuthorization {
         val prefs = context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+            return RecoveryAuthorization(prefs.getBoolean(VERIFIED_SHIZUKU_KEY, false), false)
+        }
         return RecoveryAuthorization(
-            // Allowed unless the user deliberately pressed Disconnect (which
-            // writes false). Every recovery path still re-verifies a live
-            // UID 2000 shell before starting the helper, so a fresh install or
-            // cleared data no longer leaves "ADB verified" with a stopped helper.
-            allowed = prefs.getBoolean(AUTO_RECOVERY_KEY, true),
+            allowed = prefs.getBoolean(AUTO_RECOVERY_KEY, false),
             tcpVerified = prefs.getBoolean(VERIFIED_TCP_KEY, false),
         )
-    }
-
-    /** Manual Shizuku Start opts in to recovery without claiming verified TCP. */
-    private fun rememberVerifiedShizuku(context: Context) {
-        context.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
-            .putBoolean(AUTO_RECOVERY_KEY, true)
-            .apply()
     }
 
     private fun rememberVerifiedTcp(context: Context) {
@@ -90,13 +83,14 @@ object ExperimentalRecording {
     /** Reconcile after returning from Developer options, without trusting a TCP socket as ADB. */
     suspend fun refreshConnectionStatus() {
         val transportConnected = withContext(Dispatchers.IO) { AdbTransport.isConnected }
-        val tcpListening = withContext(Dispatchers.IO) { tcpPresent() }
+        val tcpListening = ConnectionBackend.active == ConnectionBackend.ADB &&
+            withContext(Dispatchers.IO) { tcpPresent() }
         val current = status.value
         if (current.busy) return
         status.value = if (current.connected && !transportConnected) {
             current.copy(connected = false, shellUid = null, activePort = null, activeTransport = null,
                 tcpPortOpen = tcpListening,
-                message = "ADB session ended. The recording helper can keep running independently.")
+                message = "${ConnectionBackend.active.title} session ended. The recording helper can keep running independently.")
         } else current.copy(tcpPortOpen = tcpListening)
     }
 
@@ -149,7 +143,8 @@ object ExperimentalRecording {
     /** Verify the authorized Shizuku session before bootstrapping the detached recorder. */
     internal suspend fun connectShizuku(context: Context, automatic: Boolean): Result<Unit> {
         val app = context.applicationContext
-        if (AdbLifecycle.quitting || status.value.busy) {
+        if (ConnectionBackend.active != ConnectionBackend.SHIZUKU ||
+            AdbLifecycle.quitting || status.value.busy) {
             return Result.failure(IllegalStateException("Recorder setup is unavailable right now."))
         }
         status.value = Status(busy = true, message = "Verifying Shizuku access…")
@@ -163,7 +158,10 @@ object ExperimentalRecording {
             status.value = Status(busy = true, connected = true, shellUid = 2000,
                 activeTransport = "Shizuku", message = "Starting recording helper…")
             val result = startHelperTyped(app, manualRepair = !automatic)
-            if (!automatic && result.isSuccess) rememberVerifiedShizuku(app)
+            if (!automatic && result.isSuccess) {
+                app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
+                    .putBoolean(VERIFIED_SHIZUKU_KEY, true).apply()
+            }
             status.value = status.value.copy(message = result.fold(
                 onSuccess = { "Recording helper ready." },
                 onFailure = { it.message ?: "Recording helper could not start." },
@@ -174,8 +172,66 @@ object ExperimentalRecording {
         }
     }
 
+    /**
+     * Complete first setup from the shared core (pairing, shell authorization or
+     * Retry), even with recording off. Completion never turns recording on.
+     * The host calls this inside the same coordinator used by foreground/recovery.
+     */
+    internal suspend fun finishVerifiedAdbSetup(context: Context, explicitSetup: Boolean) {
+        val app = context.applicationContext
+        val alreadyAuthorized = recoveryAuthorization(app).allowed
+        val recoveryDisabled = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
+            .contains(AUTO_RECOVERY_KEY) && !alreadyAuthorized
+        fun eligible() = VerifiedAdbSetupPolicy.permits(
+            backendConfirmed = !ConnectionBackend.needsInitialChoice(app),
+            adbSelected = ConnectionBackend.active == ConnectionBackend.ADB,
+            stopped = AdbLifecycle.quitting || AdbUserChoices.manuallyStopped(app),
+            setupBusy = status.value.busy,
+            recoveryDisabled = recoveryDisabled,
+            previouslyAuthorized = alreadyAuthorized,
+            recordingEnabled = Prefs.recordingEnabled(app),
+            explicitSetup = explicitSetup,
+        )
+        if (!eligible()) return
+        val core = SharedAdbHostAdapter.current() ?: return
+        val verified = catchingNonCancellation { verifyShellUid() }.getOrNull() == 2000
+        if (!verified || !eligible()) return
+        val shell = core.state.value
+        if (!shell.connected || SharedAdbHostAdapter.current() !== core) return
+        val tcp = when (shell.transport) {
+            dev.n2k02.adb.core.AdbTransportMode.LOCAL_TCP_5555 -> true
+            dev.n2k02.adb.core.AdbTransportMode.WIRELESS_TLS -> false
+            else -> return
+        }
+        // A new live authorization supersedes an earlier timeout/denial.
+        allowManualRetry()
+        status.value = Status(
+            connected = true, shellUid = 2000, tcpPortOpen = tcp,
+            activePort = if (tcp) 5555 else AdbUserChoices.lastVerifiedPort(app),
+            activeTransport = if (tcp) "TCP" else "TLS",
+            busy = true, message = "Android shell UID 2000 verified. Starting recording helper…",
+        )
+        try {
+            val result = if (AdbPrivilegedApiHelper.reconnect(app)) Result.success(Unit)
+                else startHelperTyped(app, manualRepair = false)
+            status.value = status.value.copy(message = result.fold(
+                onSuccess = { "Recording helper ready." },
+                onFailure = { "Shell UID 2000 verified, but recorder helper failed: ${it.message}" },
+            ))
+            if (result.isSuccess && !AdbLifecycle.quitting && !AdbUserChoices.manuallyStopped(app)) {
+                if (tcp) rememberVerifiedTcp(app) else rememberVerifiedWireless(app)
+            } else if (result.isFailure) {
+                com.vrec.app.recording.RecordingFailureNotice.helperStartFailed(app)
+            }
+        } finally {
+            status.value = status.value.copy(busy = false)
+        }
+    }
+
     /** Connect only to USB-bootstrapped localhost TCP/5555, never external hosts. */
     suspend fun connect(context: Context, automatic: Boolean = false): Result<Int> {
+        if (ConnectionBackend.active != ConnectionBackend.ADB)
+            return Result.failure(IllegalStateException("ADB is not selected"))
         if (automatic && awaitingManualRetry)
             return Result.failure(AdbConnectionException(
                 status.value.lastFailure ?: AdbFailure.AUTH_TIMEOUT, "ADB authorization stopped; press Retry on Home."))
@@ -276,6 +332,8 @@ object ExperimentalRecording {
         context: Context, port: Int, automatic: Boolean = false,
         deferHelperUntilTcp: Boolean = false,
     ): Result<Int> {
+        if (ConnectionBackend.active != ConnectionBackend.ADB)
+            return Result.failure(IllegalStateException("ADB is not selected"))
         if (automatic && awaitingManualRetry)
             return Result.failure(AdbConnectionException(
                 status.value.lastFailure ?: AdbFailure.AUTH_TIMEOUT, "ADB authorization stopped; press Retry on Home."))

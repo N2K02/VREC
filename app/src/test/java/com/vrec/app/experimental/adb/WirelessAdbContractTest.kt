@@ -12,11 +12,11 @@ class WirelessAdbContractTest {
 
     @Test fun wirelessHostIsLoopbackOnlyAndShellUidIsVerified() {
         val transport = read("app/src/main/java/com/vrec/app/experimental/adb/AdbTransport.kt")
-        val adapter = read("app/src/main/java/com/vrec/app/experimental/adb/ShizukuHostAdapter.kt")
+        val adapter = read("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt")
         val controller = read("app/src/main/java/com/vrec/app/experimental/adb/ExperimentalRecording.kt")
         assertTrue(transport.contains("const val LOOPBACK = \"127.0.0.1\""))
         assertTrue(transport.contains("require(host == LOOPBACK && port == LEGACY_TCP_PORT)"))
-        assertTrue(adapter.contains("ShizukuSession("))
+        assertTrue(adapter.contains("LocalAdbDiscovery(app)"))
         assertTrue(transport.contains("existing().execVerified(command, timeoutMs)"))
         assertTrue(controller.contains("verifyShellUid()"))
         assertTrue(controller.contains("deferHelperUntilTcp"))
@@ -30,7 +30,7 @@ class WirelessAdbContractTest {
         val manifest = read("app/src/main/AndroidManifest.xml")
         assertTrue(home.contains("AdbForegroundSetup.begin(context)"))
         assertTrue(wireless.contains("adb.acquireService()"))
-        assertTrue(ui.contains("ShizukuSettingsPage()"))
+        assertTrue(ui.contains("AdbHomeSetupPage("))
         assertFalse(ui.contains("OutlinedTextField"))
         assertFalse(wireless.contains("RemoteInput"))
         assertFalse(manifest.contains("VrecPairingReceiver"))

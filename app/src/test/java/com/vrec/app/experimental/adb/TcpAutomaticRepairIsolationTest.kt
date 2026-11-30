@@ -18,9 +18,9 @@ class TcpAutomaticRepairIsolationTest {
     @Test fun automaticDiscoveryRetainsAutomaticIntentThroughTcpReconnect() {
         val wireless = source("app/src/main/java/com/vrec/app/experimental/adb/LocalWirelessAdb.kt")
         val transport = source("app/src/main/java/com/vrec/app/experimental/adb/AdbTransport.kt")
-        assertTrue(wireless.contains("ShizukuHostAdapter.core(app)"))
-        assertTrue(transport.contains("core(context).retry(auto = true)"))
-        assertFalse(transport.contains("ShizukuTransportMode.LOCAL_TCP_5555"))
+        assertTrue(wireless.contains("SharedAdbHostAdapter.core(app)"))
+        assertTrue(transport.contains("adb.retry(auto = true)"))
+        assertTrue(transport.contains("AdbTransportMode.LOCAL_TCP_5555"))
         assertFalse(wireless.contains("reconnectTcp(context, automatic = false)"))
     }
 
@@ -28,7 +28,6 @@ class TcpAutomaticRepairIsolationTest {
         val wireless = source("app/src/main/java/com/vrec/app/experimental/adb/LocalWirelessAdb.kt")
         val promote = wireless.substringAfter("fun promoteVerifiedShellToTcp(")
             .substringBefore("fun openSettings(context: Context)")
-        assertTrue(promote.contains("ShizukuHostAdapter.current()?.state?.value?.connected == true"))
         assertTrue(promote.contains("retry(auto = true)"))
         assertTrue(promote.contains("CallMonitor.hasLiveCall()"))
         assertFalse(promote.contains("retry(auto = false)"))

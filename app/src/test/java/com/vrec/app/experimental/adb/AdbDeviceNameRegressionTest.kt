@@ -13,22 +13,21 @@ import org.junit.Test
 class AdbDeviceNameRegressionTest {
     private fun root(): File =
         generateSequence(File(System.getProperty("user.dir")).canonicalFile) { it.parentFile }
-            .first { it.resolve("app/build.gradle.kts").isFile && it.resolve("app/src/main/java/com/vrec/app/experimental/adb/ShizukuHostAdapter.kt").isFile }
+            .first { it.resolve("app/build.gradle.kts").isFile && it.resolve("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt").isFile }
 
     @Test fun allAdbDependenciesPinFixedLibrary() {
         val root = root()
         val app = root.resolve("app/build.gradle.kts").readText()
-        assertTrue(app.contains("dev.rikka.shizuku:api:13.1.5"))
-        assertFalse(app.contains("dev.n2k02:adb-core:"))
+        assertTrue(app.contains("dev.n2k02:adb-core:0.1.8"))
         assertFalse(app.contains("dev.n2k02:adb-core:0.1.4"))
         
         // Resolving the class ensures the unit-test runtime includes the shared transport.
-        assertTrue(root.resolve("app/src/main/java/com/vrec/app/shizuku/ShizukuSession.kt").isFile)
+        assertTrue(Class.forName("dev.n2k02.adb.core.LibAdbWire").name.endsWith("LibAdbWire"))
     }
 
     @Test fun appUsesSharedTransportWithExplicitIdentityInsteadOfAnAnonymousRecursiveGetter() {
-        val adapter = root().resolve("app/src/main/java/com/vrec/app/experimental/adb/ShizukuHostAdapter.kt").readText()
-        assertTrue(adapter.contains("ShizukuSession"))
+        val adapter = root().resolve("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt").readText()
+        assertTrue(adapter.contains("LibAdbWire"))
         assertFalse(adapter.contains("override fun getDeviceName()"))
         assertFalse(adapter.contains("AbsAdbConnectionManager()"))
         

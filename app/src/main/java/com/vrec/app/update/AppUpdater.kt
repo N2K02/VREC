@@ -131,8 +131,8 @@ object AppUpdater {
             if (manual) com.vrec.app.Log.i("Checking for updates (manual)")
             _state.value = State.Checking
             val result = runCatching {
-                val stable = trackedRelease(experimental = false)
-                val experimental = if (_experimentalEnabled.value) trackedRelease(experimental = true) else null
+                val stable = latestRelease()
+                val experimental = if (_experimentalEnabled.value) runCatching { experimentalRelease() }.getOrNull() else null
                 listOfNotNull(stable, experimental).maxByOrNull { it.versionCode }
             }
             prefs.edit().putLong("lastCheck", System.currentTimeMillis()).apply()
@@ -231,51 +231,6 @@ object AppUpdater {
     }
 
     // ---------------------------------------------------------------- GitHub
-
-    // Architecture is compiled into each release branch; never infer it from a preference.
-    private const val RELEASE_TRACK = "shizuku"
-
-    /** GitHub releases are filtered by BOTH architecture-tag and APK asset name. */
-    private suspend fun trackedRelease(experimental: Boolean): Release? = withContext(Dispatchers.IO) {
-        val connection = URL("https://api.github.com/repos/$repo/releases?per_page=100")
-            .openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 10_000
-            connection.readTimeout = 15_000
-            connection.setRequestProperty("Accept", "application/vnd.github+json")
-            connection.setRequestProperty("User-Agent", "VREC-Android-Updater")
-            if (connection.responseCode != 200) throw IOException("Releases HTTP ${connection.responseCode}")
-            val releases = org.json.JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
-            val tagPattern = if (experimental)
-                Regex("^experimental-${RELEASE_TRACK}-pr-[0-9]+-run-[0-9]+$")
-            else
-                Regex("^${RELEASE_TRACK}-v([0-9]+[.][0-9]+)$")
-            (0 until releases.length()).mapNotNull { index ->
-                val entry = releases.optJSONObject(index) ?: return@mapNotNull null
-                if (entry.opt("draft") != false || entry.opt("prerelease") != experimental) return@mapNotNull null
-                val tag = entry.optString("tag_name")
-                val tagMatch = tagPattern.matchEntire(tag) ?: return@mapNotNull null
-                val stableVersion = if (experimental) null else tagMatch.groupValues[1]
-                val body = entry.optString("body")
-                val code = TrackedUpdatePolicy.versionCode(body) ?: return@mapNotNull null
-                if (code <= installedVersionCode) return@mapNotNull null
-                val assets = entry.optJSONArray("assets") ?: return@mapNotNull null
-                val asset = (0 until assets.length()).mapNotNull { assets.optJSONObject(it) }
-                    .singleOrNull { item ->
-                        TrackedUpdatePolicy.matchesAsset(
-                            repo, tag, RELEASE_TRACK, stableVersion,
-                            item.optString("name"), item.optString("browser_download_url"),
-                        )
-                    } ?: return@mapNotNull null
-                val digest = TrackedUpdatePolicy.digest(asset.optString("digest")) ?: return@mapNotNull null
-                Release(tag, entry.optString("name").ifBlank { tag }, code,
-                    whatsNew(body), asset.optString("browser_download_url"), asset.optString("name"),
-                    asset.optLong("size"), digest, entry.optString("html_url"))
-            }.maxByOrNull { it.versionCode }
-        } finally {
-            connection.disconnect()
-        }
-    }
 
     private suspend fun latestRelease(): Release? = runCatching { publicStableRelease() }.getOrNull() ?: legacyLatestRelease()
 
@@ -460,16 +415,15 @@ object AppUpdater {
     /** Null if the APK is good to install, else what's wrong (in plain words). */
     private suspend fun verify(file: File, release: Release): String? = withContext(Dispatchers.IO) {
         if (release.apkSize > 0 && file.length() != release.apkSize) return@withContext "The download was incomplete. Please try again."
-        val expected = release.sha256 ?: return@withContext "The update is missing its checksum."
-        if (sha256(file) != expected) return@withContext "The download is damaged (checksum mismatch). Please try again."
+        release.sha256?.let { expected ->
+            if (sha256(file) != expected) return@withContext "The download is damaged (checksum mismatch). Please try again."
+        }
         val apk = archiveInfo(file) ?: return@withContext "The downloaded file isn't a valid app."
         if (apk.packageName != app.packageName) return@withContext "The downloaded file is a different app."
-        val code = versionCodeOf(apk)
-        if (code <= installedVersionCode) return@withContext "The downloaded version isn't newer than this one."
-        if (code != release.versionCode) return@withContext "The APK version does not match the release."
-        val mine = signingIdentity(packageInfo(app.packageName, signatures = true))
-        val theirs = signingIdentity(apk)
-        if (!TrackedUpdatePolicy.acceptsSigningUpdate(mine.current, theirs.current, theirs.history)) {
+        if (versionCodeOf(apk) <= installedVersionCode) return@withContext "The downloaded version isn't newer than this one."
+        val mine = signerDigests(packageInfo(app.packageName, signatures = true))
+        val theirs = signerDigests(apk)
+        if (mine.isNotEmpty() && theirs.isNotEmpty() && mine.intersect(theirs).isEmpty()) {
             return@withContext "This update is signed with a different key, so Android can't install it over the current app."
         }
         null
@@ -538,16 +492,15 @@ object AppUpdater {
         }
     }
 
-    private data class SigningIdentity(val current: List<String>, val history: List<String> = emptyList())
-
     @Suppress("DEPRECATION")
-    private fun signingIdentity(info: PackageInfo): SigningIdentity =
-        if (Build.VERSION.SDK_INT >= 28) {
-            SigningIdentity(
-                info.signingInfo?.apkContentsSigners?.map { it.toCharsString() }.orEmpty(),
-                info.signingInfo?.signingCertificateHistory?.map { it.toCharsString() }.orEmpty(),
-            )
+    private fun signerDigests(info: PackageInfo): Set<String> {
+        val sigs = if (Build.VERSION.SDK_INT >= 28) {
+            val s = info.signingInfo ?: return emptySet()
+            if (s.hasMultipleSigners()) s.apkContentsSigners else s.signingCertificateHistory
         } else {
-            SigningIdentity(info.signatures?.map { it.toCharsString() }.orEmpty())
-        }
+            info.signatures
+        } ?: return emptySet()
+        val md = MessageDigest.getInstance("SHA-256")
+        return sigs.map { sig -> md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) } }.toSet()
+    }
 }

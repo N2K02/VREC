@@ -49,26 +49,19 @@ object AdbLifecycle {
     /** Serialize all ADB transport changes, including foreground and wireless setup. */
     suspend fun <T> coordinateSetup(block: suspend () -> T): T = transportMutex.withLock { block() }
 
-    /** Block new helper startup once the shutdown preflight succeeds. */
-    suspend fun prepareQuit(stopHelper: suspend () -> Boolean): Boolean = transportMutex.withLock {
-        stopHelper().also { if (it) quitting = true }
-    }
-
     /** Idempotent. Called at process start and when VRec is opened after Quit. */
     @Synchronized fun startBackground(context: Context) {
         val app = context.applicationContext
         // A boot receiver or WorkManager must not undo a deliberate Quit.
-        if (AdbUserChoices.manuallyStopped(app)) return
+        if (AdbUserChoices.manuallyStopped(app) || ConnectionBackend.needsInitialChoice(app)) return
         quitting = false
         // Preserve automatic TLS discovery previously triggered in Application,
         // but only AFTER an authorized entry point (Activity or enabled boot
         // receiver) calls startBackground. Otherwise Application.onCreate would
         // bypass the Start on boot preference before BOOT_COMPLETED is handled.
-        LocalWirelessAdb.start(app)
-        // Event-driven, not periodic: wakes VRec within a second when USB
-        // debugging changes (adbd stops and takes the Shizuku server and helper with it).
-        catchingNonCancellation { UsbDebuggingWatch.arm(app) }
-            .onFailure { Log.w("USB debugging watch unavailable", it) }
+        if (ExperimentalRecording.wirelessRecoveryAllowed(app) &&
+            AdbSelfRecovery.onWifi(app))
+            LocalWirelessAdb.start(app)
         // The watchdog switch controls BOTH periodic in-process recovery and
         // the persisted WorkManager safety net. Manual and boot recovery remain
         // independent and available when periodic monitoring is disabled.
@@ -94,7 +87,7 @@ object AdbLifecycle {
                 .onFailure { Log.w("ADB watchdog cancel unavailable", it) }
             requestRecovery(app, "app opened")
         }
-        if (wifiCallback == null) {
+        if (ConnectionBackend.active == ConnectionBackend.ADB && wifiCallback == null) {
             val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -135,7 +128,7 @@ object AdbLifecycle {
     /** Boot, user-unlock and package-replaced starts are safe to request repeatedly. */
     fun requestRecovery(context: Context, reason: String) {
         val app = context.applicationContext
-        if (quitting || AdbUserChoices.manuallyStopped(app)) return
+        if (quitting || AdbUserChoices.manuallyStopped(app) || ConnectionBackend.needsInitialChoice(app)) return
         scope.launch { recover(app, reason) }
     }
 
@@ -192,7 +185,8 @@ object AdbLifecycle {
         if (quitting) return
         try {
             recoveryMutex.withLock {
-                if (!quitting && kotlinx.coroutines.currentCoroutineContext().isActive) {
+                if (!quitting && !ConnectionBackend.needsInitialChoice(app) &&
+                    kotlinx.coroutines.currentCoroutineContext().isActive) {
                     val healthy = AdbHelperAutoRecovery.check(app)
                     if (healthy && !quitting) {
                         // Rebuild transient UI on process start, and reconcile
@@ -227,8 +221,6 @@ object AdbLifecycle {
         AdbUserChoices.setManuallyStopped(app, true)
         catchingNonCancellation { AdbRecoveryWorker.cancel(app) }
             .onFailure { Log.w("ADB watchdog cancel unavailable", it) }
-        catchingNonCancellation { UsbDebuggingWatch.cancel(app) }
-            .onFailure { Log.w("USB debugging watch cancel unavailable", it) }
         quitting = true
         loop?.cancel()
         loop = null
@@ -249,6 +241,7 @@ object AdbLifecycle {
         // NonCancellable block guarantees cleanup even if UI scope is cancelled.
         withContext(NonCancellable + Dispatchers.IO) {
             transportMutex.withLock { AdbTransport.close() }
+            SharedAdbHostAdapter.shutdown()
             ShizukuHostAdapter.shutdown()
             ExperimentalRecording.refreshConnectionStatus()
         }

@@ -28,13 +28,3 @@ shutdown. These log messages alone do not prove an application crash.
 
 Upstream reference: `MuntashirAkon/libadb-android` tag `3.1.1`.
 Implementation reference: `N2K02/McpAdbAndroidLogger` PR #30.
-
-## Pairing expiry and USB debugging changes
-
-Adapted from JemRec (Apache-2.0).
-
-- Pairing expiry is handled by LocalADB ("Keep pairing past 7 days"), which owns the pairing on this track.
-- `UsbDebuggingWatch`: a content-URI WorkManager trigger on `adb_enabled` wakes
-  VRec within about a second when USB debugging changes (adbd stops and init
-  kills everything in its cgroup), restores the shield when VRec holds
-  WRITE_SECURE_SETTINGS, and runs recovery.

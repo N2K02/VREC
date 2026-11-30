@@ -15,5 +15,5 @@
     <init>();
 }
 
-# Shizuku starts this user service by its class name in the shell process.
+# Shizuku loads this class and invokes its no-argument constructor in the shell process.
 -keep class com.vrec.app.shizuku.ShizukuShellService { public <init>(); *; }

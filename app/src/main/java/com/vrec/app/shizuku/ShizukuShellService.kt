@@ -8,7 +8,19 @@ import java.util.concurrent.TimeUnit
 
 /** Code executes inside the authorized Shizuku user-service process (shell UID 2000). */
 class ShizukuShellService : Binder() {
+    init { attachInterface(null, DESCRIPTOR) }
+
     override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+        if (code == TRANSACTION_DESTROY) {
+            // Shizuku's shell server sends this one-way transaction on unbind.
+            // Without it, the user-service process can outlive a backend switch.
+            data.enforceInterface(DESCRIPTOR)
+            if (Process.myUid() != Process.SHELL_UID || Binder.getCallingUid() != Process.SHELL_UID) {
+                throw SecurityException("Only the Shizuku shell server can stop this service")
+            }
+            Process.killProcess(Process.myPid())
+            return true
+        }
         if (code != TRANSACTION_EXEC) return super.onTransact(code, data, reply, flags)
         data.enforceInterface(DESCRIPTOR)
         check(Process.myUid() == Process.SHELL_UID) { "Non-shell Shizuku user service" }
@@ -56,6 +68,7 @@ class ShizukuShellService : Binder() {
     companion object {
         const val DESCRIPTOR = "com.vrec.app.shizuku.ShizukuShellService"
         const val TRANSACTION_EXEC = FIRST_CALL_TRANSACTION + 1
+        private const val TRANSACTION_DESTROY = 16777115 // Shizuku UserService protocol
         const val MAX_COMMAND_CHARS = 16384
         const val MAX_OUTPUT_BYTES = 4 * 1024 * 1024
     }

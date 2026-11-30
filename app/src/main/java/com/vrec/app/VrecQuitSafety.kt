@@ -1,6 +1,5 @@
 package com.vrec.app
 
-import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon.HelperPresence
 import com.vrec.app.recording.RecordingService
 
 /** Fail-closed shutdown. Never disconnect the shell while recording or importing. */
@@ -8,9 +7,20 @@ internal object VrecQuitSafety {
     fun idle(state: RecordingService.State, shellActive: Boolean, callTracked: Boolean): Boolean =
         state is RecordingService.State.Idle && !shellActive && !callTracked
 
-    /** Only a refused loopback connection confirms the recorder is absent. */
-    fun canQuitWithoutHelper(presence: HelperPresence): Boolean =
-        presence == HelperPresence.ABSENT
+    /** An unreachable previously authorized helper is not confirmed idle. */
+    fun canQuitWithoutHelper(priorAuthorization: Boolean, helperReady: Boolean): Boolean =
+        !priorAuthorization && !helperReady
+
+    /** Call after the old transport has stopped; do not rearm on failed activation. */
+    fun finishBackendSwitch(
+        recordingWasEnabled: Boolean,
+        activateBackend: () -> Boolean,
+        restoreRecordingPreference: () -> Unit,
+    ): Boolean {
+        if (!activateBackend()) return false
+        if (recordingWasEnabled) restoreRecordingPreference()
+        return true
+    }
 
     /** Stages are ordered; failure short-circuits and preserves the ADB connection. */
     suspend fun sequence(

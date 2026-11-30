@@ -70,7 +70,9 @@ private class ShizukuBridge(context: Context, private val onServiceLost: () -> U
     private val app = context.applicationContext
     private val args = Shizuku.UserServiceArgs(
         ComponentName(app, ShizukuShellService::class.java)
-    ).processNameSuffix("recorder_shell").daemon(false)
+    ).processNameSuffix("recorder_shell")
+        .version(2) // Rebind an older service that did not support the destroy transaction.
+        .daemon(false)
     private val lock = Mutex()
     @Volatile private var binder: IBinder? = null
     @Volatile private var pending: CompletableDeferred<IBinder>? = null
@@ -194,16 +196,12 @@ class ShizukuSession(
     }
     private val binderDied = Shizuku.OnBinderDeadListener {
         _state.value = ShizukuState(phase = ShizukuPhase.NEEDS_SETUP,
-            message = "Shizuku server stopped; reconnect in LocalADB")
-    }
-    private val permissionChanged = Shizuku.OnRequestPermissionResultListener { _, _ ->
-        if (!quit && !preferences.manuallyStopped()) scope.launch { retry(auto = true) }
+            message = "Shizuku server stopped; restart it and check VREC access")
     }
 
     init {
         Shizuku.addBinderReceivedListenerSticky(binderReceived)
         Shizuku.addBinderDeadListener(binderDied)
-        Shizuku.addRequestPermissionResultListener(permissionChanged)
     }
     @Synchronized fun enterPage() { if (!quit) { pages++; scope.launch { retry(auto = true) } } }
     @Synchronized fun leavePage() { pages = (pages - 1).coerceAtLeast(0) }
@@ -218,7 +216,7 @@ class ShizukuSession(
         if (quit || (auto && preferences.manuallyStopped())) return@withLock false
         if (!auto) preferences.setManuallyStopped(false)
         _state.value = _state.value.copy(phase = ShizukuPhase.CONNECTING,
-            message = "Connecting to LocalADB Shizuku…", verifiedUid = null,
+            message = "Connecting to Shizuku…", verifiedUid = null,
             transport = ShizukuTransportMode.NONE)
         val failure = bridge.connect().exceptionOrNull()
         if (failure != null) {
@@ -283,7 +281,6 @@ class ShizukuSession(
         stop()
         Shizuku.removeBinderReceivedListener(binderReceived)
         Shizuku.removeBinderDeadListener(binderDied)
-        Shizuku.removeRequestPermissionResultListener(permissionChanged)
         scope.cancel()
     }
 }

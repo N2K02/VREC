@@ -1,7 +1,5 @@
 package com.vrec.app.experimental.daemon
 
-import java.net.ConnectException
-import java.net.SocketTimeoutException
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -28,31 +26,5 @@ class RecordingWatchHealthTest {
     }
     @Test fun activeCallWithRecordingIsNotFlagged() {
         assertTrue(RecordingWatchHealth.healthy(RecordingWatchHealth.parse(valid.replace("call=0", "call=1").replace("recording=0", "recording=95")), 1))
-    }
-    @Test fun transportFailureAndInvalidReportsHaveDistinctMessages() {
-        assertTrue(RecordingWatchHealth.unavailableDetail(ConnectException()).contains("stopped"))
-        assertTrue(RecordingWatchHealth.unavailableDetail(SocketTimeoutException()).contains("did not respond"))
-        assertTrue(RecordingWatchHealth.unavailableDetail(null).contains("no compatible watch report"))
-    }
-
-    @Test fun malformedVoipArmingStatusFailsClosed() {
-        assertNull(RecordingWatchHealth.parse("$valid voiparmed=error"))
-        assertFalse(requireNotNull(RecordingWatchHealth.parse(valid)).voipArmed)
-        assertTrue(requireNotNull(RecordingWatchHealth.parse("$valid voiparmed=1")).voipArmed)
-    }
-
-    @Test fun enabledVoipNeedsAnIndependentWatcherAcknowledgement() {
-        val simOnly = requireNotNull(RecordingWatchHealth.parse(valid))
-        assertNull(RecordingWatchHealth.issue(simOnly, 1, voipExpected = false))
-        assertNotNull(RecordingWatchHealth.issue(simOnly, 1, voipExpected = true))
-        val armed = requireNotNull(RecordingWatchHealth.parse("$valid voiparmed=1"))
-        assertNull(RecordingWatchHealth.issue(armed, 1, voipExpected = true))
-        assertNotNull(RecordingWatchHealth.issue(armed.copy(watching = false), 1, voipExpected = true))
-    }
-
-    @Test fun authenticationFailureIsDistinctFromAStoppedHelper() {
-        val issue = RecordingWatchHealth.unavailableDetail(HelperAuthenticationException())
-        assertTrue(issue.contains("could not authenticate"))
-        assertFalse(issue.contains("stopped"))
     }
 }

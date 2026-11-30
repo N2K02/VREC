@@ -18,6 +18,7 @@ import com.vrec.app.experimental.adb.AdbForegroundSetup
 import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.adb.LocalAdbMiddleware
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
+import com.vrec.app.experimental.adb.ShizukuPermissionSetup
 import rikka.shizuku.Shizuku
 
 /** Identical Shizuku connection screen in N2K02 apps; no cached grant is trusted. */
@@ -26,7 +27,10 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(Unit) {
-        val received = Shizuku.OnBinderReceivedListener { revision++ }
+        val received = Shizuku.OnBinderReceivedListener {
+            revision++
+            ShizukuPermissionSetup.resumeAuthorizedSetup(context)
+        }
         val dead = Shizuku.OnBinderDeadListener { revision++ }
         val granted = Shizuku.OnRequestPermissionResultListener { _, _ -> revision++ }
         Shizuku.addBinderReceivedListenerSticky(received)
@@ -38,7 +42,8 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
             Shizuku.removeRequestPermissionResultListener(granted)
         }
     }
-    val state = remember(revision) {
+    val resumeTick = rememberOnResumeTick()
+    val state = remember(revision, resumeTick) {
         val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val allowed = alive && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
@@ -51,7 +56,6 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val uid = state.third
     val ready = connected && allowed && uid == Process.SHELL_UID
     val recorderReady by ExperimentalCaptureDaemon.ready.collectAsState()
-    val watcherIssue by ExperimentalCaptureDaemon.watcherIssue.collectAsState()
     val helperSetupBusy by AdbForegroundSetup.busy.collectAsState()
     val helperStatus by ExperimentalRecording.status.collectAsState()
     val setupFailed by LocalAdbMiddleware.lastSetupFailed.collectAsState()
@@ -67,13 +71,13 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                     Icon(Icons.Rounded.SettingsInputAntenna, null, modifier = Modifier.size(30.dp),
                         tint = MaterialTheme.colorScheme.primary)
                     Column {
-                        Text("ADB connection", style = MaterialTheme.typography.titleLarge)
+                        Text("Shizuku status", style = MaterialTheme.typography.titleLarge)
                         Text("Secure shell service", style = MaterialTheme.typography.bodySmall)
                     }
                 }
                 StatusBadge(if (ready) "CONNECTED · SHELL READY" else "ACTION REQUIRED", ready)
-                Text(if (ready) "Authorized to use the running ADB service."
-                    else "Connect to LocalADB and approve this application's ADB access.",
+                Text(if (ready) "Authorized to use the running Shizuku service."
+                    else "Start a Shizuku server and approve VREC's Shizuku access.",
                     style = MaterialTheme.typography.bodyMedium)
             }
         }
@@ -94,38 +98,31 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                 Text("Manage access", style = MaterialTheme.typography.titleMedium)
                 if (!connected) {
                     Button(onClick = {
-                        context.packageManager.getLaunchIntentForPackage("dev.n2k02.localadb")
-                            ?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
+                        val intent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
+                            ?: context.packageManager.getLaunchIntentForPackage("dev.n2k02.localadb")
+                        intent?.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)?.let(context::startActivity)
                         revision++
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Connect via LocalADB") }
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Open Shizuku") }
                 } else if (!allowed) {
                     Button(onClick = {
-                        runCatching { Shizuku.requestPermission(2902) }
-                    }, modifier = Modifier.fillMaxWidth()) { Text("Grant ADB access") }
+                        ShizukuPermissionSetup.request(context)
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Grant Shizuku access") }
                 }
                 if (!allowed) {
                     OutlinedButton(
                         onClick = {
                             runCatching {
-                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/N2K02/LocalAdb/releases")))
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://shizuku.rikka.app/guide/setup/")))
                             }
                         },
                         modifier = Modifier.fillMaxWidth()
-                    ) { Text("Get LocalADB · GitHub Releases") }
+                    ) { Text("Shizuku setup guide") }
                 }
                 OutlinedButton(onClick = { revision++ }, modifier = Modifier.fillMaxWidth()) {
                     Text("Refresh connection status")
                 }
                 Text("Recording helper", style = MaterialTheme.typography.titleMedium)
-                val healthy = recorderReady && watcherIssue == null
-                StatusBadge(when {
-                    !recorderReady -> "INACTIVE"
-                    !healthy -> "WATCHER NEEDS ATTENTION"
-                    else -> "READY"
-                }, healthy)
-                if (recorderReady) watcherIssue?.let {
-                    Text(it, style = MaterialTheme.typography.bodySmall)
-                }
+                StatusBadge(if (recorderReady) "HELPER AVAILABLE" else "INACTIVE", recorderReady)
                 if (setupFailed || helperStatus.activeTransport == "Shizuku" || helperSetupBusy) {
                     Text(if (setupFailed) setupMessage else helperStatus.message,
                         style = MaterialTheme.typography.bodySmall)

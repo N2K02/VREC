@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
-    <uses-permission android:name="moe.shizuku.manager.permission.API_V23" />
 
     <!-- Granted only through a verified ADB shell (pm grant), so VRec can switch
          Wireless debugging back on after a restart and restore the helper. -->
@@ -48,6 +47,8 @@
          recording cards can show their real installed icons and app labels.
          Uninstalled or unlisted apps retain the generic icon fallback. -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="dev.n2k02.localadb" />
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <package android:name="org.telegram.messenger" />
@@ -65,6 +66,7 @@
         android:label="VREC"
         android:supportsRtl="true"
         android:theme="@style/Theme.VREC">
+
         <provider android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"
             android:enabled="true" android:exported="true"
@@ -143,10 +145,8 @@
         <!-- Android 12+ opt-in, non-UI observer; does not replace the user's dialer. -->
         <service
             android:name=".calls.VrecInCallService"
-            android:enabled="@bool/vrec_incall_service_enabled"
             android:exported="true"
-            android:permission="android.permission.BIND_INCALL_SERVICE"
-            tools:targetApi="s">
+            android:permission="android.permission.BIND_INCALL_SERVICE">
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>

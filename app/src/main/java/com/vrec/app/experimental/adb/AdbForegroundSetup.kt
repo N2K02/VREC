@@ -13,11 +13,12 @@ import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Single entry point for the Home Start/Retry button and the permission-card
- * helper repair action. Shizuku setup shares the transport coordinator with
- * background recovery. Navigation itself must never call this method.
+ * helper repair action. Wireless retries run in LocalWirelessAdb's own
+ * serialized scope; USB/TCP and healthy-helper reattachment share the central
+ * transport coordinator. Navigation itself must never call this method.
  */
 object AdbForegroundSetup {
-    enum class Outcome { HELPER_READY, USER_ACTION_REQUIRED }
+    enum class Outcome { HELPER_READY, WIRELESS_CONNECTING, DISCOVERING, USER_ACTION_REQUIRED }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val starting = AtomicBoolean(false)
@@ -31,7 +32,8 @@ object AdbForegroundSetup {
      * Rapid taps are ignored rather than queueing multiple authorization runs.
      */
     fun begin(context: Context): Boolean {
-        if (AdbLifecycle.quitting || !starting.compareAndSet(false, true)) return false
+        if (AdbLifecycle.quitting || ConnectionBackend.needsInitialChoice(context) ||
+            !starting.compareAndSet(false, true)) return false
         busy.value = true
         lastOutcome.value = null
         val requestGeneration = generation.get()
@@ -60,6 +62,7 @@ object AdbForegroundSetup {
 
     /** Quit stops any explicit setup, without destroying the reusable app scope. */
     fun shutdown() {
+        ShizukuPermissionSetup.cancel()
         generation.incrementAndGet()
         scope.coroutineContext.cancelChildren()
         busy.value = false
@@ -67,14 +70,41 @@ object AdbForegroundSetup {
         lastOutcome.value = null
     }
 
+    internal object Routing {
+        enum class Next { RETRY_PAIRED_WIRELESS, RESTORE_HELPER_OR_TCP }
+        fun next(connectPort: Int?, paired: Boolean): Next =
+            if (connectPort != null && paired) Next.RETRY_PAIRED_WIRELESS
+            else Next.RESTORE_HELPER_OR_TCP
+    }
+
     suspend fun startOrRepair(context: Context): Outcome {
         val app = context.applicationContext
         if (AdbLifecycle.quitting) return Outcome.USER_ACTION_REQUIRED
-        val result = AdbLifecycle.coordinateSetup {
-            ExperimentalRecording.connectShizuku(app, automatic = false)
+        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+            val result = AdbLifecycle.coordinateSetup {
+                ExperimentalRecording.connectShizuku(app, automatic = false)
+            }
+            LocalAdbMiddleware.lastSetupFailed.value = result.isFailure
+            LocalAdbMiddleware.message.value = ExperimentalRecording.status.value.message
+            return if (result.isSuccess) Outcome.HELPER_READY else Outcome.USER_ACTION_REQUIRED
         }
-        LocalAdbMiddleware.lastSetupFailed.value = result.isFailure
-        LocalAdbMiddleware.message.value = ExperimentalRecording.status.value.message
-        return if (result.isSuccess) Outcome.HELPER_READY else Outcome.USER_ACTION_REQUIRED
+        val wireless = LocalWirelessAdb.status.value
+        val paired = wireless.paired || ExperimentalRecording.wirelessWasPaired(app)
+        if (Routing.next(wireless.connectPort, paired) == Routing.Next.RETRY_PAIRED_WIRELESS) {
+            // retry() queues the whole connect -> UID 2000 -> TCP -> helper
+            // transaction. Do not hold coordinateSetup around its coroutine:
+            // the actual retry takes that same mutex when it runs.
+            LocalWirelessAdb.retry(app)
+            return Outcome.WIRELESS_CONNECTING
+        }
+        val restored = AdbLifecycle.coordinateSetup {
+            LocalAdbMiddleware.setup(app, userInitiated = true)
+        }
+        if (restored) return Outcome.HELPER_READY
+        if (!ExperimentalRecording.tcpPortListening()) {
+            LocalWirelessAdb.start(app, userInitiated = true)
+            return Outcome.DISCOVERING
+        }
+        return Outcome.USER_ACTION_REQUIRED
     }
 }

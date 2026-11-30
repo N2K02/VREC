@@ -36,14 +36,14 @@ class AdbSessionKeyLifecycleTest {
 
     @Test fun timeoutAndShutdownRetireManagersWithoutDestroyingCachedKey() {
         val transport = code()
-        val adapter = listOf(File("app/src/main/java/com/vrec/app/experimental/adb/ShizukuHostAdapter.kt"),
-            File("../app/src/main/java/com/vrec/app/experimental/adb/ShizukuHostAdapter.kt"))
+        val adapter = listOf(File("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt"),
+            File("../app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt"))
             .first { it.isFile }.readText()
-        assertTrue(transport.contains("ShizukuHostAdapter.current()?.disconnectIdle()"))
+        assertTrue(transport.contains("SharedAdbHostAdapter.current()?.disconnectIdle()"))
         assertTrue(transport.contains("execVerified(command, timeoutMs)"))
-        assertTrue(adapter.contains("ShizukuSession("))
-        assertTrue(adapter.contains("ShizukuSessionRegistry.install(it)"))
-        assertFalse(adapter.contains("LibAdbWire"))
+        assertTrue(adapter.contains("AdbIdentity.getOrCreate(ctx)"))
+        assertTrue(adapter.contains("CoreIdentity(existing.privateKey, existing.certificate)"))
+        assertTrue(adapter.contains("LibAdbWire(app, identity"))
         assertFalse(transport.contains("AbsAdbConnectionManager"))
         assertFalse(transport.contains("manager?.close()"))
     }

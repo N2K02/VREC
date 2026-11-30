@@ -6,6 +6,8 @@ import com.vrec.app.Log
 import com.vrec.app.Prefs
 import com.vrec.app.experimental.adb.AdbFailure
 import com.vrec.app.experimental.adb.AdbFailurePolicy
+import com.vrec.app.experimental.adb.ConnectionBackend
+import com.vrec.app.experimental.adb.ShizukuHostAdapter
 import com.vrec.app.experimental.adb.AdbLifecycle
 import com.vrec.app.experimental.adb.AdbRecoveryBackoff
 import com.vrec.app.experimental.adb.AdbRecoveryPolicy
@@ -14,7 +16,6 @@ import com.vrec.app.experimental.adb.AdbSelfRecovery.RestoreOutcome
 import com.vrec.app.experimental.adb.AdbTransport
 import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.adb.LocalWirelessAdb
-import com.vrec.app.experimental.adb.ShizukuHostAdapter
 import com.vrec.app.experimental.adb.adbFailure
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -35,7 +36,7 @@ import java.util.Date
  */
 object AdbHelperAutoRecovery {
     enum class Outcome {
-        HELPER_RUNNING, RESTORED_TCP, RESTORED_WIRELESS, RESTORED_SHIZUKU,
+        HELPER_RUNNING, RESTORED_TCP, RESTORED_WIRELESS,
         /** Not applicable now: recording off, Quit, user Disconnect, busy, nothing authorized. */
         SKIPPED,
         BACKING_OFF,
@@ -47,7 +48,6 @@ object AdbHelperAutoRecovery {
     private val mutex = Mutex()
     private val tcpBackoff = AdbRecoveryBackoff()
     private val wirelessBackoff = AdbRecoveryBackoff()
-    private val shizukuBackoff = AdbRecoveryBackoff()
 
     /** Typed result of the last attempt, for tests and UI decisions. */
     val lastOutcome = MutableStateFlow<Outcome?>(null)
@@ -69,8 +69,7 @@ object AdbHelperAutoRecovery {
             val app = context.applicationContext
             val outcome = attempt(app)
             val transportHealthy = outcome == Outcome.HELPER_RUNNING ||
-                outcome == Outcome.RESTORED_TCP || outcome == Outcome.RESTORED_WIRELESS ||
-                outcome == Outcome.RESTORED_SHIZUKU
+                outcome == Outcome.RESTORED_TCP || outcome == Outcome.RESTORED_WIRELESS
             if (!transportHealthy) return@withLock false
             // A healthy socket alone does not mean the daemon still receives calls.
             // A watcher failure must be surfaced, not silently "repaired" during a call.
@@ -83,8 +82,35 @@ object AdbHelperAutoRecovery {
         }
     }
 
+    private val shizukuBackoff = AdbRecoveryBackoff()
+
+    private suspend fun recoverShizuku(app: Context): Outcome {
+        if (AdbPrivilegedApiHelper.reconnect(app)) {
+            ExperimentalCaptureDaemon.collect(app)
+            lastOutcome.value = Outcome.HELPER_RUNNING
+            return Outcome.HELPER_RUNNING
+        }
+        if (!Prefs.recordingEnabled(app) || !ExperimentalRecording.recoveryAuthorization(app).allowed ||
+            !ShizukuHostAdapter.hasShellAccess() || ExperimentalRecording.status.value.busy)
+            return Outcome.SKIPPED
+        val now = SystemClock.elapsedRealtime()
+        if (!shizukuBackoff.allowed(now)) return Outcome.BACKING_OFF
+        val restored = AdbLifecycle.coordinateSetup {
+            ExperimentalRecording.connectShizuku(app, automatic = true).isSuccess
+        }
+        if (!restored) {
+            shizukuBackoff.onFailure(SystemClock.elapsedRealtime())
+            record(Outcome.FAILED, "Shizuku recorder recovery failed; open connection settings")
+            return Outcome.FAILED
+        }
+        shizukuBackoff.onSuccess()
+        record(Outcome.HELPER_RUNNING, "Recorder recovered through Shizuku")
+        return Outcome.HELPER_RUNNING
+    }
+
     private suspend fun attempt(app: Context): Outcome {
         if (AdbLifecycle.quitting) return Outcome.SKIPPED
+        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) return recoverShizuku(app)
         if (AdbPrivilegedApiHelper.reconnect(app)) {
             ExperimentalCaptureDaemon.collect(app)
             // One-time upgrade of an already authorized TLS shell: don't
@@ -116,31 +142,9 @@ object AdbHelperAutoRecovery {
                 }
             }
             wirelessBackoff.onSuccess()
-            shizukuBackoff.onSuccess()
             lastOutcome.value = Outcome.HELPER_RUNNING
             return Outcome.HELPER_RUNNING
         }
-        // A deliberate Disconnect revokes automatic helper restarts, even if
-        // the Shizuku service still has shell privileges.
-        if (ExperimentalRecording.recoveryAuthorization(app).allowed &&
-            ShizukuHostAdapter.hasShellAccess() && Prefs.recordingEnabled(app) &&
-            !ExperimentalRecording.awaitingManualRetry &&
-            !ExperimentalRecording.status.value.busy) {
-            if (!shizukuBackoff.allowed(SystemClock.elapsedRealtime())) return Outcome.BACKING_OFF
-            val restored = AdbLifecycle.coordinateSetup {
-                ExperimentalRecording.connectShizuku(app, automatic = true)
-            }
-            if (restored.isSuccess) {
-                shizukuBackoff.onSuccess()
-                ExperimentalCaptureDaemon.collect(app)
-                record(Outcome.RESTORED_SHIZUKU, "Recording helper restored through Shizuku")
-                return Outcome.RESTORED_SHIZUKU
-            }
-            shizukuBackoff.onFailure(SystemClock.elapsedRealtime())
-            record(Outcome.FAILED, "Shizuku recording helper startup failed")
-            return Outcome.FAILED
-        }
-
         // Preserve the user's choices: recording OFF and a deliberate Disconnect
         // both stop automatic reconnection.
         val saved = ExperimentalRecording.recoveryAuthorization(app)

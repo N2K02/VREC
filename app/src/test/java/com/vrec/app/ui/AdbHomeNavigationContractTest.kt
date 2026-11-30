@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** The first-time ADB setup action lives on Home, not in a diagnostics wizard. */
+/** Home routes to one Connection page with full ADB setup. */
 class AdbHomeNavigationContractTest {
     private fun read(path: String): String =
         listOf(File(path), File("../$path")).firstOrNull { it.isFile }?.readText()
@@ -16,27 +16,34 @@ class AdbHomeNavigationContractTest {
         assertFalse(settings.contains("AdbSetupProgressCard("))
         assertFalse(settings.contains("ExperimentalRecorderCard()"))
         assertFalse(settings.contains("TelecomAdbInstructionCard("))
-        assertTrue(settings.contains("ShizukuSettingsPage()"))
+        assertTrue(settings.contains("AdbConnectionSettingsPage("))
         assertFalse(settings.contains("AdbDiagnosticsPage(shared)"))
         assertFalse(settings.contains("onSectionChange(\"Experimental\")"))
         assertFalse(settings.contains("SettingCard(\"Enhanced SIM capture source\")"))
     }
 
-    @Test fun homeRoutesToOneShizukuAccessPageWithoutLegacySetupWizard() {
+    @Test fun homeRoutesToConnectionWithExpandableDirections() {
         val source = read("app/src/main/java/com/vrec/app/MainActivity.kt")
         val home = source.substringAfter("private fun HomeScreen(")
             .substringBefore("private fun RecordingMasterCard(")
-        assertTrue(home.contains("Recording dashboard"))
-        assertTrue(home.contains("ShizukuHomeCard(onManageAdb = onOpenAdb)"))
-        assertFalse(home.contains("LocalAdbHomeCard("))
-        assertTrue(source.contains("settingsSection = \"ADB\""))
-        assertTrue(source.contains("Screen.HOME -> HomeScreen("))
-        val card = read("app/src/main/java/com/vrec/app/ui/ShizukuHomeCard.kt")
-        assertTrue(card.contains("Shizuku.pingBinder()"))
-        assertTrue(card.contains("Shizuku.checkSelfPermission()"))
-        assertTrue(card.contains("Shizuku.getUid()"))
-        assertFalse(card.contains("WirelessAdbSetupCard()"))
-        assertFalse(card.contains("adb tcpip 5555"))
+        assertTrue(home.contains("onManageConnection()"))
+        assertTrue(read("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt").contains("LocalAdbHomeCard("))
+        assertFalse(home.contains("onOpenExperimental"))
+        assertTrue(source.contains("onOpenRecordings = { navigateTo(Screen.RECORDINGS) }"))
+        val card = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
+        assertTrue(card.contains("AdbForegroundSetup.begin(context)"))
+        val foreground = read("app/src/main/java/com/vrec/app/experimental/adb/AdbForegroundSetup.kt")
+        assertTrue(foreground.contains("LocalAdbMiddleware.setup(app, userInitiated = true)"))
+        assertFalse(card.contains("LocalWirelessAdb.start(context)"))
+        assertTrue(foreground.contains("ExperimentalRecording.tcpPortListening()"))
+        assertTrue(card.contains("WirelessAdbSetupCard()"))
+        assertTrue(card.contains("instructionsExpanded = !instructionsExpanded"))
+        assertTrue(card.contains("USB host instructions (when Wireless debugging is unavailable)"))
+        assertTrue(card.contains("Text(\"USB debugging\""))
+        assertTrue(card.contains("needsUsbBootstrap"))
+        assertTrue(card.contains("First complete the external USB bootstrap steps"))
+        assertFalse(card.contains("One-time USB setup"))
+        assertTrue(card.contains("Wireless debugging"))
     }
 
     @Test fun verifiedUidAndHelperAreDistinctSignals() {
@@ -51,8 +58,7 @@ class AdbHomeNavigationContractTest {
 
     @Test fun monitoringCannotReopenManualRetryPrompt() {
         val monitor = read("app/src/main/java/com/vrec/app/calls/CallMonitor.kt")
-        assertTrue(monitor.contains("AdbLifecycle.requestRecovery(appContext, \"Recording enabled\")"))
-        assertFalse(monitor.contains("LocalAdbMiddleware.setup(appContext)"))
+        assertTrue(monitor.contains("LocalAdbMiddleware.setup(appContext)"))
         val middleware = read("app/src/main/java/com/vrec/app/experimental/adb/LocalAdbMiddleware.kt")
         assertTrue(middleware.contains("userInitiated: Boolean = false"))
         assertTrue(middleware.contains("ExperimentalRecording.awaitingManualRetry"))

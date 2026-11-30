@@ -24,7 +24,6 @@ import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
 import android.system.Os;
 import android.telecom.TelecomManager;
-import android.telephony.PhoneStateListener;
 import android.telephony.SubscriptionInfo;
 import android.telephony.SubscriptionManager;
 import android.telephony.TelephonyCallback;
@@ -59,7 +58,6 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.function.IntConsumer;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
@@ -232,11 +230,11 @@ public final class Main {
 
             final int bound = port;
             listenPort = bound;
-            Thread acceptor = new Thread(() -> acceptLoop(bound), "vrec-acceptor");
+            Thread acceptor = new Thread(() -> acceptLoop(bound), "jemrec-acceptor");
             acceptor.setDaemon(true);
             acceptor.start();
 
-            Thread custodian = new Thread(Main::watchForUninstall, "vrec-custodian");
+            Thread custodian = new Thread(Main::watchForUninstall, "jemrec-custodian");
             custodian.setDaemon(true);
             custodian.start();
 
@@ -307,13 +305,11 @@ public final class Main {
             // in getITelephony() with an NPE (measured). The class that holds
             // it is hidden, so it is set the way scrcpy sets every other piece
             // of app-process furniture this daemon lacks: by reflection.
-            if (Build.VERSION.SDK_INT >= 31) {
-                Class<?> initializer = Class.forName("android.telephony.TelephonyFrameworkInitializer");
-                Class<?> managerClass = Class.forName("android.os.TelephonyServiceManager");
-                Object manager = managerClass.getDeclaredConstructor().newInstance();
-                initializer.getDeclaredMethod("setTelephonyServiceManager", managerClass)
-                        .invoke(null, manager);
-            }
+            Class<?> initializer = Class.forName("android.telephony.TelephonyFrameworkInitializer");
+            Class<?> managerClass = Class.forName("android.os.TelephonyServiceManager");
+            Object manager = managerClass.getDeclaredConstructor().newInstance();
+            initializer.getDeclaredMethod("setTelephonyServiceManager", managerClass)
+                    .invoke(null, manager);
 
             // The manager the system hands back is bound to the system
             // context, whose package is "android" - and telephony checks the
@@ -377,8 +373,7 @@ public final class Main {
             // Into a field, never inline: the framework only holds it weakly.
             // See callWatch.
             callWatch = new CallWatch(token, telephony, audio, handler);
-            defaultCallRegistration = registerCallState(telephony, handler,
-                    state -> callWatch.onSourceState(MultiSimCalls.DEFAULT_SOURCE, state));
+            telephony.registerTelephonyCallback(handler::post, callWatch);
             watching = true;
             Ln.i("callwatch: watching call state as uid " + android.os.Process.myUid());
             // Every SIM, not only the default one. Additive: if Android
@@ -412,39 +407,6 @@ public final class Main {
      * survived every forced GC and heard every call.
      */
     private static CallWatch callWatch;
-    private static Runnable defaultCallRegistration;
-
-    @SuppressWarnings("deprecation")
-    @SuppressLint("MissingPermission")
-    private static Runnable registerCallState(TelephonyManager manager, Handler handler,
-                                               IntConsumer onState) {
-        if (Build.VERSION.SDK_INT >= 31) {
-            return ModernCallState.register(manager, handler, onState);
-        }
-        PhoneStateListener listener = new PhoneStateListener() {
-            @Override public void onCallStateChanged(int state, String ignoredNumber) {
-                onState.accept(state);
-            }
-        };
-        manager.listen(listener, PhoneStateListener.LISTEN_CALL_STATE);
-        return () -> manager.listen(listener, PhoneStateListener.LISTEN_NONE);
-    }
-
-    private static final class ModernCallState extends TelephonyCallback
-            implements TelephonyCallback.CallStateListener {
-        private final IntConsumer onState;
-
-        ModernCallState(IntConsumer onState) { this.onState = onState; }
-
-        @Override public void onCallStateChanged(int state) { onState.accept(state); }
-
-        @SuppressLint("MissingPermission")
-        static Runnable register(TelephonyManager manager, Handler handler, IntConsumer onState) {
-            ModernCallState callback = new ModernCallState(onState);
-            manager.registerTelephonyCallback(handler::post, callback);
-            return () -> manager.unregisterTelephonyCallback(callback);
-        }
-    }
 
     /**
      * WHAT THE CALL WATCH HAS HEARD, FOR THE APP'S SELF-TEST. See COMMAND_WATCH.
@@ -460,7 +422,8 @@ public final class Main {
     private static volatile long lastCallEventAt;
     private static volatile long lastOffHookAt;
 
-    private static final class CallWatch {
+    private static final class CallWatch extends TelephonyCallback
+            implements TelephonyCallback.CallStateListener {
 
         private final String token;
         private final TelephonyManager telephony;
@@ -526,12 +489,17 @@ public final class Main {
             this.endCheck = states::endCheck;
         }
 
+        @Override
+        public void onCallStateChanged(int state) {
+            onSourceState(MultiSimCalls.DEFAULT_SOURCE, state);
+        }
+
         /** Each SIM's state, and the default subscription's, combined into
          *  the single state CallStates has always been fed. */
         private final MultiSimCalls sims = new MultiSimCalls();
         /** Held strongly: the framework only keeps TelephonyCallbacks weakly
          *  (see callWatch). Touched on the main looper only. */
-        private final Map<Integer, Runnable> simWatches = new HashMap<>();
+        private final Map<Integer, SimWatch> simWatches = new HashMap<>();
         private SubscriptionManager subscriptions;
         private SubscriptionManager.OnSubscriptionsChangedListener subscriptionChanges;
 
@@ -660,9 +628,9 @@ public final class Main {
             }
             for (Integer id : new HashSet<>(simWatches.keySet())) {
                 if (!active.contains(id)) {
-                    Runnable unregister = simWatches.remove(id);
+                    SimWatch gone = simWatches.remove(id);
                     try {
-                        unregister.run();
+                        gone.manager.unregisterTelephonyCallback(gone);
                     } catch (Throwable ignored) {
                     }
                 }
@@ -671,8 +639,9 @@ public final class Main {
                 if (simWatches.containsKey(id)) continue;
                 try {
                     TelephonyManager forSim = telephony.createForSubscriptionId(id);
-                    Runnable unregister = registerCallState(forSim, handler, state -> onSourceState(id, state));
-                    simWatches.put(id, unregister);
+                    SimWatch watch = new SimWatch(id, forSim);
+                    forSim.registerTelephonyCallback(handler::post, watch);
+                    simWatches.put(id, watch);
                 } catch (Throwable t) {
                     Ln.w("callwatch: could not watch a SIM; it relies on the default watch: " + t);
                 }
@@ -681,6 +650,22 @@ public final class Main {
             // watch's first state arrives later, through onSourceState.
             Ln.i("callwatch: watching " + simWatches.size() + " of " + active.size() + " SIM(s)"
                     + (sims.defaultTrusted() ? ", default watch counted until each is ready" : ""));
+        }
+
+        private final class SimWatch extends TelephonyCallback
+                implements TelephonyCallback.CallStateListener {
+            final int subId;
+            final TelephonyManager manager;
+
+            SimWatch(int subId, TelephonyManager manager) {
+                this.subId = subId;
+                this.manager = manager;
+            }
+
+            @Override
+            public void onCallStateChanged(int state) {
+                onSourceState(subId, state);
+            }
         }
 
         private void onCombinedState(int state) {
@@ -832,7 +817,7 @@ public final class Main {
                 // A message under way: its caller hung up on first, and the
                 // microphone given back as the call ends - then the rest. A
                 // call the user took over is theirs, left to go on.
-                Ln.i("custodian: VREC is no longer installed; ending the message first");
+                Ln.i("custodian: JemRec is no longer installed; ending the message first");
                 try {
                     onMain(() -> {
                         machine.hangUpNow();
@@ -847,10 +832,10 @@ public final class Main {
                 // A mute a predecessor left mid-message, and a call up: given
                 // back once it is over. Cleaning up now would take its marker
                 // with the rest, and nothing would look again.
-                Ln.i("custodian: VREC is no longer installed; cleaning up once the call is over");
+                Ln.i("custodian: JemRec is no longer installed; cleaning up once the call is over");
                 continue;
             }
-            Ln.i("custodian: VREC is no longer installed, cleaning up and exiting");
+            Ln.i("custodian: JemRec is no longer installed, cleaning up and exiting");
             cleanUpAfterApp();
             System.exit(0);
         }
@@ -927,7 +912,6 @@ public final class Main {
                 Ln.w("custodian: could not remove " + file.getName());
             }
         }
-        givePairingTimeoutBack();
         // Both debugging switches. Wireless was turned on for setup; USB is the
         // off-Wi-Fi shield this daemon keeps up (see keepShieldUp) - and with the
         // app gone, nothing else will ever turn either of them back off.
@@ -1048,30 +1032,6 @@ public final class Main {
         }
     }
 
-    /** Recorded by the app (PairingTimeout.kt) before it turned the ADB
-     *  authorization timeout off. Put back only while it still reads 0, so a
-     *  value the user changed since is left alone; anything but a plain number
-     *  restores Android's default. Adapted from JemRec (Apache-2.0). */
-    static final File PAIRING_TIMEOUT_RECORD = new File("/data/local/tmp/vrec-pairing-timeout");
-
-    private static void givePairingTimeoutBack() {
-        if (!PAIRING_TIMEOUT_RECORD.exists()) return;
-        try {
-            String recorded = new String(java.nio.file.Files.readAllBytes(PAIRING_TIMEOUT_RECORD.toPath()),
-                    java.nio.charset.StandardCharsets.UTF_8).trim();
-            if ("0".equals(readGlobal("adb_allowed_connection_time"))) {
-                ProcessBuilder restore = recorded.matches("[0-9]+")
-                        ? new ProcessBuilder("settings", "put", "global", "adb_allowed_connection_time", recorded)
-                        : new ProcessBuilder("settings", "delete", "global", "adb_allowed_connection_time");
-                restore.start().waitFor();
-                Ln.i("custodian: ADB authorization timeout put back");
-            }
-            if (!PAIRING_TIMEOUT_RECORD.delete()) Ln.w("custodian: could not remove the pairing record");
-        } catch (Throwable t) {
-            Ln.w("custodian: could not put the ADB authorization timeout back");
-        }
-    }
-
     /** `settings get global name`, trimmed; null if it could not be read. */
     private static String readGlobal(String name) {
         try {
@@ -1148,7 +1108,7 @@ public final class Main {
                     continue;
                 }
                 sessions.incrementAndGet();
-                Thread worker = new Thread(() -> serve(client), "vrec-session");
+                Thread worker = new Thread(() -> serve(client), "jemrec-session");
                 worker.setDaemon(true);
                 worker.start();
             }
@@ -1161,7 +1121,7 @@ public final class Main {
     private static void serve(Socket client) {
         try {
             if (!fromJemRec(client)) {
-                refuse(client, "not VREC");
+                refuse(client, "not JemRec");
                 return;
             }
             session(client);
@@ -2034,7 +1994,7 @@ public final class Main {
      */
     private static final java.util.concurrent.ExecutorService WAKES =
             java.util.concurrent.Executors.newSingleThreadExecutor(task -> {
-                Thread thread = new Thread(task, "vrec-wake");
+                Thread thread = new Thread(task, "jemrec-wake");
                 thread.setDaemon(true);
                 return thread;
             });
@@ -2164,7 +2124,8 @@ public final class Main {
                 // A ring with an answer on its way counts as mid-call.
                 AnswerMachine machine = answerMachine;
                 busy = activeRecording != null || callActive || fetches.get() > 0
-                        || (machine != null && machine.state() != AnswerMachine.State.IDLE);
+                        || (machine != null && machine.state() != AnswerMachine.State.IDLE
+                            && machine.state() != AnswerMachine.State.RINGING);
             }
             if (busy) {
                 client.getOutputStream().write("BUSY\n".getBytes(StandardCharsets.UTF_8));
@@ -2459,10 +2420,6 @@ public final class Main {
                 while ((n = in.read(buf)) > 0) {
                     os.write(buf, 0, n);
                 }
-                // Explicit end marker: EOF between frames is not proof that a
-                // transfer completed. Only send this after copying all bytes.
-                os.write(new byte[] {'V', 'R', 'E', 'C', 'E', 'N', 'D', '!',
-                        (byte) 0xff, (byte) 0xff, (byte) 0xff, (byte) 0xff});
                 os.flush();
             } finally {
                 fetches.decrementAndGet();
@@ -2472,8 +2429,7 @@ public final class Main {
         if (command == COMMAND_DELETE) {
             String name = readName(client);
             File file = recFileFor(name);
-            // Missing file means a previous delete succeeded but its ACK was lost.
-            boolean ok = !name.equals(activeName()) && file != null && (!file.exists() || file.delete());
+            boolean ok = !name.equals(activeName()) && file != null && file.delete();
             if (ok) new File(REC_DIR, name + ".health").delete();
             Ln.i("session: delete " + name + " -> " + ok);
             client.getOutputStream().write((ok ? "OK\n" : "NO\n").getBytes("UTF-8"));
@@ -3041,7 +2997,7 @@ public final class Main {
                 // recording when picked up. Off the looper: stopping the
                 // encoder can take a moment.
                 AnswerMachine.Outcome part = machine.messageSoFar();
-                new Thread(() -> splitOffMessage(part), "vrec-split").start();
+                new Thread(() -> splitOffMessage(part), "jemrec-split").start();
                 return;
             }
             wake(ACTION_MESSAGE_TAKEN, true, "", null);
@@ -3063,7 +3019,7 @@ public final class Main {
             testRoute = AnswerSettings.ROUTE_MUSIC.equals(answerSettings.route) ? on : -1;
             Ln.i("answer: test greeting on the in-call music output: "
                     + (on == 1 ? "yes" : on == 0 ? "no" : "cannot tell"));
-        }, "vrec-route-check").start();
+        }, "jemrec-route-check").start();
     }
 
     /** This phone's own side of the recording - the uplink, left - is not

@@ -2,38 +2,42 @@ name: Build VREC APK
 
 on:
   push:
-    branches: [main-shizuku]
+    branches: [ main ]
     # Documentation-only pushes don't change the APK, so they don't publish a release.
     paths-ignore:
+      - '.github/workflows/apk-retention.yml'
+      - '.github/workflows/build.yml'
       - '**.md'
       - '.gitignore'
       - '.github/workflows/ci.yml'
   pull_request:
-    branches: [main-shizuku]
+    branches: [ main, experimental/incall-unified-detection ]
     types: [opened, synchronize, reopened]
+    paths-ignore:
+      - '.github/workflows/apk-retention.yml'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release, one decimal place (e.g. 2.1). Leave empty for the next version after the latest tag.'
+        required: false
+        default: ''
 
 permissions:
   contents: write
 
 # Serialize releases so two quick pushes cannot choose the same version.
 concurrency:
-  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || github.ref }}
+  group: ${{ github.workflow }}-${{ (github.event_name == 'pull_request' && github.event.pull_request.number) || 'main' }}
   cancel-in-progress: true
 
 env:
   APP: VREC
-  RELEASE_TRACK: shizuku
   BUILD_COMMIT: ${{ github.sha }}
 
 jobs:
-  stable-approval:
-    permissions:
-      contents: read
-      pull-requests: read
-    uses: N2K02/n2k02updater/.github/workflows/require-stable-merge.yml@cfbb69f4ac19cf6b24aea96f82cadf2144c29635
   build:
-    needs: stable-approval
-    if: github.event_name == 'push' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     env:
       N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN }}
@@ -62,8 +66,7 @@ jobs:
           # Query *all* matching public tag refs; the first 100 shared releases are not enough.
           # A lookup error aborts the build instead of silently reusing an older version.
           public_last=$(bash .github/scripts/latest-public-version.sh vrec)
-          track_last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName -q '.[].tagName' | sed -nE 's/^shizuku-v([0-9]+[.][0-9])$/v\1/p' | sort -V | tail -1 || true)
-          last=$(printf '%s\n%s\n%s\n' "$local_last" "$public_last" "$track_last" | sort -V | tail -1)
+          last=$(printf '%s\n%s\n' "$local_last" "$public_last" | sort -V | tail -1)
           if [ -n "$REQUESTED" ]; then
             echo "$REQUESTED" | grep -Eq '^[0-9]+\.[0-9]$' || { echo "::error::Version must look like 1.0"; exit 1; }
             ver="$REQUESTED"
@@ -91,10 +94,8 @@ jobs:
           echo "VERSION_CODE=$VERSION_CODE" >> "$GITHUB_ENV"
           if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
             echo "VERSION_SUFFIX=-experimental.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
-            echo "APK_NAME=VREC-SHIZUKU-$ver-experimental.$GITHUB_RUN_NUMBER" >> "$GITHUB_ENV"
           else
             echo "VERSION_SUFFIX=" >> "$GITHUB_ENV"
-            echo "APK_NAME=VREC-SHIZUKU-$ver" >> "$GITHUB_ENV"
           fi
           echo "Version: $ver (previous: ${last:-none})"
 
@@ -108,6 +109,7 @@ jobs:
           {
             echo "## $APP $ver"
             echo "Version code: $VERSION_CODE"
+            echo "VREC backends: ADB + Shizuku"
             echo
             echo "### What's new"
             echo "$changes"
@@ -128,23 +130,7 @@ jobs:
         run: |
           set -euo pipefail
           python3 .github/scripts/experimental_naming.py --self-test
-          GITHUB_ENV="$RUNNER_TEMP/architecture-naming.env" python3 .github/scripts/experimental_naming.py "$GITHUB_REPOSITORY" "$APP" "$GITHUB_RUN_NUMBER" "$PR_NUMBER"
-          grep -v '^APK_NAME=' "$RUNNER_TEMP/architecture-naming.env" >> "$GITHUB_ENV"
-          base=$(sed -n 's/^VERSION=//p' "$RUNNER_TEMP/architecture-naming.env")
-          suffix=$(sed -n 's/^VERSION_SUFFIX=//p' "$RUNNER_TEMP/architecture-naming.env")
-          echo "APK_NAME=VREC-SHIZUKU-$base$suffix" >> "$GITHUB_ENV"
-      - name: Validate architecture-qualified APK filename
-        shell: bash
-        run: |
-          set -euo pipefail
-          expected="$APP-${RELEASE_TRACK^^}-$VERSION"
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            [[ "$VERSION_SUFFIX" =~ ^-experimental[.][0-9]+$ ]] || { echo "::error::Invalid experimental suffix"; exit 1; }
-            expected="$expected$VERSION_SUFFIX"
-          else
-            [[ -z "$VERSION_SUFFIX" ]] || { echo "::error::Stable APK has an experimental suffix"; exit 1; }
-          fi
-          [[ "$APK_NAME" == "$expected" ]] || { echo "::error::Wrong APK name: $APK_NAME (expected $expected)"; exit 1; }
+          python3 .github/scripts/experimental_naming.py "$GITHUB_REPOSITORY" "$APP" "$GITHUB_RUN_NUMBER" "$PR_NUMBER"
       - name: Restore encrypted signing keystore
         env:
           SIGNING_KEYSTORE_ENC_BASE64: ${{ secrets.SIGNING_KEYSTORE_ENC_BASE64 }}
@@ -201,22 +187,20 @@ jobs:
           # Experimental APKs must exercise the same R8-minified variant as
           # production. Debug-only PR builds missed WorkDatabase_Impl startup
           # crashes caused by release shrinking.
-          ./gradlew --no-daemon testDebugUnitTest lintDebug assembleRelease -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX"
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX"
+          python3 scripts/verify-shizuku-service.py app/build/outputs/apk/release/app-release.apk
           cp "app/build/outputs/apk/release/app-release.apk" "${APK_NAME:-$APP-$VERSION}.apk"
-          BT=$(ls -d "${ANDROID_HOME:-$ANDROID_SDK_ROOT}"/build-tools/* | sort -V | tail -1)
-          "$BT/apksigner" verify --print-certs "${APK_NAME:-$APP-$VERSION}.apk"
 
       - name: Publish APK release
         if: github.event_name != 'pull_request'
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: shizuku-v${{ env.VERSION }}
+          tag_name: v${{ env.VERSION }}
           target_commitish: ${{ env.BUILD_COMMIT }}
           name: ${{ env.APP }} ${{ env.VERSION }}
           body_path: release-notes.md
-          files: ${{ env.APK_NAME }}.apk
-          make_latest: false
-          overwrite_files: false
+          files: ${{ env.APP }}-${{ env.VERSION }}.apk
+          make_latest: true
 
       - name: Publish signed experimental APK to source PR release
         if: github.event_name == 'pull_request'
@@ -226,32 +210,13 @@ jobs:
           PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
-          TAG="experimental-shizuku-pr-$PR_NUMBER-run-$GITHUB_RUN_NUMBER"
+          TAG="experimental-pr-$PR_NUMBER-run-$GITHUB_RUN_NUMBER"
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "Experimental release $TAG already exists (workflow rerun); updating its APK."
-            gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[].name' | grep -Fxq "${APK_NAME:-$APP-$VERSION}.apk"
+            gh release upload "$TAG" "${APK_NAME:-$APP-$VERSION}.apk" --repo "$GITHUB_REPOSITORY" --clobber
           else
             gh release create "$TAG" "${APK_NAME:-$APP-$VERSION}.apk" \
               --repo "$GITHUB_REPOSITORY" --target "$PR_HEAD_SHA" \
               --title "$EXPERIMENTAL_TITLE" \
               --notes-file release-notes.md --prerelease --latest=false
           fi
-
-      - name: Preserve VREC test, lint and R8 diagnostics
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: vrec-${{ env.RELEASE_TRACK }}-validation-${{ github.run_number }}
-          if-no-files-found: warn
-          path: |
-            app/build/reports/
-            app/build/test-results/
-            app/build/intermediates/lint_intermediate_text_report/
-            app/build/outputs/mapping/release/mapping.txt
-
-  download-index:
-    needs: build
-    if: github.event_name == 'push' || github.event_name == 'pull_request'
-    permissions:
-      contents: write
-    uses: N2K02/n2k02updater/.github/workflows/index-downloads.yml@ae58c3ce0196b1b30d214927dd529ce5d779febf

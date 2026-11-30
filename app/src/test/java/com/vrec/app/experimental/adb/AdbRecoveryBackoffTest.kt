@@ -60,10 +60,10 @@ class BackgroundRecoveryContractTest {
 
     @Test fun automaticDiscoveryIsBoundedAndPausesAfterRepeatedEmptySearches() {
         val wireless = read("app/src/main/java/com/vrec/app/experimental/adb/LocalWirelessAdb.kt")
-        val adapter = read("app/src/main/java/com/vrec/app/experimental/adb/ShizukuHostAdapter.kt")
+        val adapter = read("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt")
         assertTrue(wireless.contains("adb.acquireService()"))
         assertTrue(wireless.contains("observedCore?.releaseService()"))
-        assertTrue(adapter.contains("ShizukuSession("))
+        assertTrue(adapter.contains("LocalAdbDiscovery(app)"))
         assertFalse(wireless.contains("emptySearches"))
         assertFalse(wireless.contains("MAX_EMPTY_SEARCHES"))
         assertFalse(wireless.contains("NsdManager"))

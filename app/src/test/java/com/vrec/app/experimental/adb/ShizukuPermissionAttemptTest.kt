@@ -1,0 +1,73 @@
+package com.vrec.app.experimental.adb
+
+import java.io.File
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ShizukuPermissionAttemptTest {
+    @Test fun matchingGrantContinuesExactlyOnce() {
+        val gate = ShizukuPermissionAttempt()
+        val code = checkNotNull(gate.begin())
+        assertNull(gate.begin()) // Rapid taps, including from another screen.
+        assertNull(gate.complete(code + 1, true))
+        assertEquals(true, gate.complete(code, true))
+        assertNull(gate.complete(code, true))
+        assertNotNull(gate.begin())
+    }
+
+    @Test fun denialDoesNotContinueAndAllowsFreshRequest() {
+        val gate = ShizukuPermissionAttempt()
+        val code = checkNotNull(gate.begin())
+        assertEquals(false, gate.complete(code, false))
+        val fresh = checkNotNull(gate.begin())
+        assertNotEquals(code, fresh)
+        assertNull(gate.complete(code, true))
+        assertEquals(true, gate.complete(fresh, true))
+    }
+
+    @Test fun cancelInvalidatesLateCallbackEvenAfterAnotherRequest() {
+        val gate = ShizukuPermissionAttempt()
+        val code = checkNotNull(gate.begin())
+        gate.cancel()
+        assertNull(gate.complete(code, true))
+        val fresh = checkNotNull(gate.begin())
+        assertNull(gate.complete(code, true))
+        assertEquals(true, gate.complete(fresh, true))
+    }
+
+    private fun read(relative: String): String {
+        val path = "app/src/main/java/com/vrec/app/$relative"
+        return listOf(File(path), File("../$path")).first { it.isFile }.readText()
+    }
+
+    @Test fun bothGrantButtonsUseProcessOwnedSetupAndQuitCancelsIt() {
+        assertTrue(read("MainActivity.kt").contains("ShizukuPermissionSetup.request(context)"))
+        assertTrue(read("ui/ShizukuSettingsPage.kt").contains("ShizukuPermissionSetup.request(context)"))
+        val setup = read("experimental/adb/ShizukuPermissionSetup.kt")
+        assertTrue(setup.indexOf("Shizuku.addRequestPermissionResultListener(listener)") in
+            0 until setup.indexOf("Shizuku.requestPermission(code)"))
+        assertTrue(setup.substringAfter("private fun onResult").contains("continueSetup(app)"))
+        assertTrue(setup.contains("AdbForegroundSetup.begin(app)"))
+        assertTrue(read("experimental/adb/AdbForegroundSetup.kt")
+            .substringAfter("fun shutdown").contains("ShizukuPermissionSetup.cancel()"))
+    }
+
+    @Test fun unbindingUsesShizukuDestroyProtocolAndValidatesShellCaller() {
+        val service = read("shizuku/ShizukuShellService.kt")
+        assertTrue(service.contains("attachInterface(null, DESCRIPTOR)"))
+        assertTrue(service.contains("TRANSACTION_DESTROY = 16777115"))
+        val destroy = service.substringAfter("if (code == TRANSACTION_DESTROY)")
+            .substringBefore("if (code != TRANSACTION_EXEC)")
+        assertTrue(destroy.indexOf("data.enforceInterface(DESCRIPTOR)") in
+            0 until destroy.indexOf("Process.killProcess(Process.myPid())"))
+        assertTrue(destroy.indexOf("getCallingUid() != Process.SHELL_UID") in
+            0 until destroy.indexOf("Process.killProcess(Process.myPid())"))
+        val session = read("shizuku/ShizukuSession.kt")
+        assertTrue(session.contains(".version(2)"))
+        assertTrue(session.contains("Shizuku.unbindUserService(args, connection, true)"))
+    }
+}

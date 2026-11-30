@@ -2,7 +2,6 @@ package com.vrec.app.experimental.adb
 
 import java.io.File
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertFalse
 import org.junit.Test
 
 /** Cross-component contract: never confuse a verified old TLS UID with live TCP. */
@@ -13,9 +12,9 @@ class AdbHelperTcpRecoveryContractTest {
     @Test fun wirelessTcpPromotesTransportBeforeAnyHelperStartup() {
         val adapter = source("app/src/main/java/com/vrec/app/experimental/adb/AdbTransport.kt")
         val recorder = source("app/src/main/java/com/vrec/app/experimental/adb/ExperimentalRecording.kt")
-        assertFalse(adapter.contains("adb.setOption("))
-        assertTrue(adapter.contains("ShizukuHostAdapter.core(context.applicationContext)"))
-        assertFalse(adapter.contains("ShizukuTransportMode.LOCAL_TCP_5555"))
+        assertTrue(adapter.contains("adb.setOption(AdbOption.TCP_5555, true)"))
+        assertTrue(adapter.contains("adb.retry(auto = true)"))
+        assertTrue(adapter.contains("AdbTransportMode.LOCAL_TCP_5555"))
         assertTrue(recorder.contains("deferHelperUntilTcp"))
         assertTrue(adapter.contains("execVerified(command, timeoutMs)"))
     }

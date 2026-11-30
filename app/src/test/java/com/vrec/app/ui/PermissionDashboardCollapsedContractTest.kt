@@ -9,11 +9,11 @@ class PermissionDashboardCollapsedContractTest {
     private fun read(path: String): String = listOf(File(path), File("../$path"))
         .firstOrNull { it.isFile }?.readText() ?: error("Missing $path")
 
-    @Test fun initiallyCollapsedHeaderRetainsLivePermissionCount() {
+    @Test fun initiallyCollapsedHeaderReportsOnlyRequiredAccess() {
         val ui = read("app/src/main/java/com/vrec/app/ui/PermissionDashboardCard.kt")
         assertTrue(ui.contains("var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }"))
         assertTrue(ui.contains("Modifier.fillMaxWidth().clickable { expanded = !expanded }"))
-        assertTrue(ui.contains("val count = PermissionDashboardPolicy.grantedCount"))
+        assertTrue(ui.contains("val requiredReady = required.all { it.second }"))
         assertTrue(ui.contains("if (expanded) {"))
         assertTrue(ui.contains("Expand Android permissions"))
         assertTrue(ui.contains("Collapse Android permissions"))
@@ -22,9 +22,9 @@ class PermissionDashboardCollapsedContractTest {
     @Test fun permissionsAndRepairControlsRemainInExpandedContent() {
         val ui = read("app/src/main/java/com/vrec/app/ui/PermissionDashboardCard.kt")
         val details = ui.substringAfter("if (expanded) {")
-        assertTrue(details.contains("LinearProgressIndicator("))
-        assertTrue(details.contains("permissions.chunked(2)"))
+        assertTrue(details.contains("Optional features"))
+        assertTrue(details.contains("items.chunked(2)"))
         assertTrue(details.contains("tryGrant(label)"))
-        assertTrue(details.contains("ADB shell helper"))
+        assertTrue(details.contains("Recording helper"))
     }
 }

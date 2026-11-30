@@ -5,7 +5,6 @@ import android.content.pm.PackageManager
 import android.os.Process
 import com.vrec.app.shizuku.ShizukuSession
 import com.vrec.app.shizuku.ShizukuSessionRegistry
-import com.vrec.app.shizuku.ShizukuHostHooks
 import com.vrec.app.shizuku.ShizukuOption
 import com.vrec.app.shizuku.ShizukuPreferences
 import rikka.shizuku.Shizuku
@@ -18,7 +17,9 @@ import rikka.shizuku.Shizuku
 internal object ShizukuHostAdapter {
     @Volatile private var active: ShizukuSession? = null
 
-    fun core(context: Context): ShizukuSession = active ?: synchronized(this) {
+    fun core(context: Context): ShizukuSession = synchronized(this) {
+        check(ConnectionBackend.active == ConnectionBackend.SHIZUKU && !AdbLifecycle.quitting)
+        { "Shizuku is not the active connection backend" }
         active ?: create(context.applicationContext).also {
             active = it
             ShizukuSessionRegistry.install(it)
@@ -39,18 +40,11 @@ internal object ShizukuHostAdapter {
 
     fun create(context: Context): ShizukuSession {
         val app = context.applicationContext
-        return ShizukuSession(app, Choices(app),
-            object : ShizukuHostHooks {
-                override suspend fun onRestoreAfterRestartChanged(enabled: Boolean) {
-                    if (enabled) AdbSelfRecovery.grantSecureSettings(app)
-                    else AdbSelfRecovery.revokeSecureSettings(app)
-                }
-            },
-        )
+        return ShizukuSession(app, Choices(app))
     }
 
     private class Choices(private val app: Context) : ShizukuPreferences {
-        private val timestamps = app.getSharedPreferences("vrec_adb_user_choices", Context.MODE_PRIVATE)
+        private val timestamps = app.getSharedPreferences("vrec_shizuku_session", Context.MODE_PRIVATE)
         override fun enabled(option: ShizukuOption) = when (option) {
             ShizukuOption.AUTO_PAIR -> AdbUserChoices.autoPairCode(app)
             ShizukuOption.WATCHDOG -> AdbUserChoices.connectionWatchdog(app)
@@ -78,7 +72,7 @@ internal object ShizukuHostAdapter {
         override fun setLastVerifiedAt(timeMs: Long) {
             timestamps.edit().putLong("core_verified_at", timeMs).apply()
         }
-        override fun wasAuthorized() = AdbUserChoices.lastVerifiedWirelessBoot(app) >= 0
-        override fun setAuthorized() = AdbUserChoices.rememberVerifiedWirelessBoot(app)
+        override fun wasAuthorized() = timestamps.getBoolean("verified", false)
+        override fun setAuthorized() { timestamps.edit().putBoolean("verified", true).apply() }
     }
 }

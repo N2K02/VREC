@@ -8,7 +8,6 @@ import android.provider.MediaStore
 import com.vrec.app.Prefs
 import android.media.MediaMuxer
 import android.util.Log
-import androidx.annotation.RequiresApi
 import com.vrec.app.experimental.adb.AdbTransport
 import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.recording.CallDirection
@@ -27,7 +26,6 @@ import kotlinx.coroutines.sync.withLock
 import java.io.File
 import java.io.DataInputStream
 import java.io.IOException
-import java.net.ConnectException
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.security.MessageDigest
@@ -66,7 +64,7 @@ object ExperimentalCaptureDaemon {
     val adbPrivilegedApiHelper: AdbPrivilegedApiHelper = AdbPrivilegedApiHelper
 
 
-    @Synchronized private fun token(context: Context): String {
+    private fun token(context: Context): String {
         val prefs = context.getSharedPreferences("vrec_experimental_recorder", Context.MODE_PRIVATE)
         prefs.getString(TOKEN_KEY, null)?.let { return it }
         val raw = ByteArray(32).also(random::nextBytes)
@@ -104,8 +102,8 @@ object ExperimentalCaptureDaemon {
             val nonceB = ByteArray(16).also(input::readFully)
             val signature = ByteArray(32).also(input::readFully)
             val key = token(context).toByteArray(Charsets.UTF_8)
-            if (!MessageDigest.isEqual(signature, mac(key, "vrec-daemon", nonceA, nonceB))) {
-                throw HelperAuthenticationException()
+            check(MessageDigest.isEqual(signature, mac(key, "vrec-daemon", nonceA, nonceB))) {
+                "A different process answered the capture socket."
             }
             output.write(mac(key, "vrec-client", nonceA, nonceB))
             output.write(command.code)
@@ -118,31 +116,25 @@ object ExperimentalCaptureDaemon {
         }
     }
 
-    private val pongFormat = Regex("PONG 2(?: .+)?")
-
-    private suspend fun probeReply(context: Context): Result<String> = withContext(Dispatchers.IO) {
+    /** The authenticated PONG includes a build fingerprint on recent daemons. */
+    private suspend fun pingBanner(context: Context): String? = withContext(Dispatchers.IO) {
         try {
-            val reply = open(context, 'P').use {
-                it.getInputStream().bufferedReader().readLine()?.trim().orEmpty()
+            open(context, 'P').use {
+                it.getInputStream().bufferedReader().readLine()?.trim()
             }
-            check(pongFormat.matches(reply)) { "The recorder replied with an incompatible protocol." }
-            Result.success(reply)
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (failure: Exception) {
-            Result.failure(failure)
+        } catch (_: Exception) {
+            null
         }
     }
-
-    /** The authenticated PONG includes a build fingerprint on recent daemons. */
-    private suspend fun pingBanner(context: Context): String? = probeReply(context).getOrNull()
 
     /**
      * A PONG proves that the process is alive and authenticated, NOT that
      * recording mode and SIM source configuration have been acknowledged.
      */
     suspend fun probe(context: Context): Boolean {
-        val result = probeReply(context).isSuccess
+        val result = pingBanner(context)?.startsWith("PONG 2") == true
         if (!result) ready.value = false
         return result
     }
@@ -159,7 +151,7 @@ object ExperimentalCaptureDaemon {
     /** Detect an obsolete daemon without sending newer commands it cannot answer. */
     internal suspend fun runningBuildStatus(context: Context): ShellHelperBuildPolicy.Decision {
         val banner = pingBanner(context)
-        if (banner == null) {
+        if (banner?.startsWith("PONG 2") != true) {
             return ShellHelperBuildPolicy.Decision.INCOMPATIBLE_PROTOCOL
         }
         return ShellHelperBuildPolicy.decide(banner, bundledBuild(context))
@@ -184,8 +176,8 @@ object ExperimentalCaptureDaemon {
      * any broad storage permission. Remove it immediately after shell copying.
      * No keys, pairing codes or call data are included in this static JAR.
      */
-    @RequiresApi(Build.VERSION_CODES.Q)
     private fun stageViaDownloads(context: Context): ShellStagedJar {
+        check(Build.VERSION.SDK_INT >= 29) { "MediaStore Downloads needs Android 10+" }
         val name = "vrec-shell-" + java.util.UUID.randomUUID().toString() + ".jar"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -254,13 +246,8 @@ object ExperimentalCaptureDaemon {
 
     suspend fun ensureStarted(context: Context, manualRepair: Boolean = false): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
-            val initialProbe = probeReply(context)
-            val runningBanner = initialProbe.getOrNull()
-            val failure = initialProbe.exceptionOrNull()
-            check(failure == null || failure is ConnectException) {
-                RecordingWatchHealth.unavailableDetail(failure)
-            }
-            if (runningBanner != null) {
+            val runningBanner = pingBanner(context)
+            if (runningBanner?.startsWith("PONG 2") == true) {
                 val buildDecision = ShellHelperBuildPolicy.decide(runningBanner, bundledBuild(context))
                 if (buildDecision != ShellHelperBuildPolicy.Decision.STALE) {
                     if (confirmSetup(context)) {
@@ -304,7 +291,7 @@ object ExperimentalCaptureDaemon {
                 repeat(15) {
                     if (!exited) {
                         delay(250)
-                        exited = helperPresence(context) == HelperPresence.ABSENT
+                        exited = !probe(context)
                     }
                 }
                 check(exited) { "Old helper did not release its authenticated socket." }
@@ -312,8 +299,7 @@ object ExperimentalCaptureDaemon {
             val appStage = runCatching { stage(context) }.getOrNull()
             val directReadable = appStage != null && shellCanRead(appStage)
             val stagingRoute = ShellJarStagingPolicy.choose(directReadable, Build.VERSION.SDK_INT)
-            val sharedStage = if (stagingRoute == ShellJarStagingPolicy.Route.MEDIASTORE_DOWNLOADS &&
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+            val sharedStage = if (stagingRoute == ShellJarStagingPolicy.Route.MEDIASTORE_DOWNLOADS)
                 stageViaDownloads(context) else null
             val staged = when (stagingRoute) {
                 ShellJarStagingPolicy.Route.APP_EXTERNAL -> appStage
@@ -336,11 +322,7 @@ object ExperimentalCaptureDaemon {
             } finally {
                 sharedStage?.cleanup?.invoke()
             }
-            val launch = "umask 077; " +
-                "command -v setsid >/dev/null && command -v nohup >/dev/null && " +
-                "command -v app_process >/dev/null || { echo VREC_LAUNCH_TOOLS_MISSING; exit 1; }; " +
-                ": > " + LOG_PATH + " || { echo VREC_LAUNCH_LOG_UNAVAILABLE; exit 1; }; " +
-                "VREC_TOKEN=" + token(context) +
+            val launch = "VREC_TOKEN=" + token(context) +
                 " VREC_MODE=" + requestedMode(context, Prefs.recordingEnabled(context)) +
                 " VREC_WAIT_OUTGOING=" + (if (requireOutgoingAnswer(context)) "1" else "0") +
                 " VREC_TRACK=0 VREC_VOIP='" +
@@ -348,24 +330,15 @@ object ExperimentalCaptureDaemon {
                     "' VREC_ANSWER='' " +
                 "CLASSPATH=" + DEVICE_PATH +
                 " setsid nohup app_process / " + DAEMON_CLASS + " " + PORT +
-                " < /dev/null >> " + LOG_PATH + " 2>&1 & echo VREC_LAUNCH_QUEUED"
-            val launchOutput = runShell(launch).lineSequence().map(String::trim).toSet()
-            check("VREC_LAUNCH_QUEUED" in launchOutput) {
-                when {
-                    "VREC_LAUNCH_TOOLS_MISSING" in launchOutput -> "Recorder launch tools are unavailable in Android shell."
-                    "VREC_LAUNCH_LOG_UNAVAILABLE" in launchOutput -> "Android shell could not open the recorder log."
-                    else -> "Android shell did not confirm that the recorder launch was queued."
+                " < /dev/null > " + LOG_PATH + " 2>&1 &"
+            runShell( launch)
+            var started = false
+            repeat(20) {
+                if (!started) {
+                    delay(350)
+                    if (probe(context)) started = true
                 }
             }
-            val deadline = android.os.SystemClock.elapsedRealtime() + 10_000L
-            var started = false
-            do {
-                delay(350)
-                val status = probeReply(context)
-                val error = status.exceptionOrNull()
-                if (error is HelperAuthenticationException) throw error
-                started = status.isSuccess
-            } while (!started && android.os.SystemClock.elapsedRealtime() < deadline)
             if (!started) {
                 // The shell command can exit successfully even when the detached
                 // app_process immediately crashes. Classify the shell-side log
@@ -412,17 +385,14 @@ object ExperimentalCaptureDaemon {
             val mode = requestedMode(context, enabled)
             val allowed = mode != 0
             val waitForAnswer = mode == 1 && requireOutgoingAnswer(context)
-            val modeResponse = runCatching {
+            val modeReply = runCatching {
                 open(context, 'E', byteArrayOf(
                     mode.toByte(),
                     if (waitForAnswer) 1 else 0,
                 )).use {
                     it.getInputStream().bufferedReader().readLine()?.trim()
                 }
-            }
-            val modeFailure = modeResponse.exceptionOrNull()
-            if (modeFailure is CancellationException) throw modeFailure
-            val modeReply = modeResponse.getOrNull()
+            }.getOrNull()
             // Preserve the proven two-way VOICE_CALL source on every start and reconnect.
             val selectedWireValue = SIM_VOICE_CALL_SOURCE
             var sourceTransportError: String? = null
@@ -457,7 +427,7 @@ object ExperimentalCaptureDaemon {
                 open(context, 'V', packet).use {
                     it.getInputStream().bufferedReader().readLine()?.trim().orEmpty()
                 }
-            }.onFailure { if (it is CancellationException) throw it }.getOrDefault("") else ""
+            }.getOrDefault("") else ""
             voipArmed.value = requestedApps.isNotEmpty() &&
                 voipResult == "VOIP ${requestedApps.size} armed"
             voipMessage.value = when {
@@ -467,12 +437,10 @@ object ExperimentalCaptureDaemon {
             }
             ready.value = verified
             if (!verified) {
-                val detail = if (modeFailure != null) {
-                    "Recording mode update failed: " + RecordingWatchHealth.unavailableDetail(modeFailure)
-                } else verdict.detail +
+                val detail = verdict.detail +
                     (sourceTransportError?.let { " (SIM command transport: $it)" } ?: "")
                 message.value = detail +
-                    ". Check the recording helper in ADB details."
+                    ". The helper remains available for a safe retry; check diagnostics."
                 com.vrec.app.Log.w("Shell capture setup: " + detail)
             } else if (verdict.source == CaptureSetupProtocol.Source.DEFERRED_DURING_CALL) {
                 message.value = verdict.detail
@@ -489,7 +457,6 @@ object ExperimentalCaptureDaemon {
                 it.getInputStream().bufferedReader().readLine()?.trim() ?: "UNAVAILABLE"
             }
         }.getOrElse { failure ->
-            if (failure is CancellationException) throw failure
             message.value = "Enhanced recording control failed: " + (failure.message ?: "helper unavailable")
             "UNAVAILABLE"
         }
@@ -522,17 +489,6 @@ object ExperimentalCaptureDaemon {
     suspend fun captureSnapshot(context: Context): CaptureSnapshot =
         parseCaptureSnapshot(captureControl(context, 'I'))
 
-    internal enum class HelperPresence { RUNNING, ABSENT, UNKNOWN }
-
-    internal suspend fun helperPresence(context: Context): HelperPresence = withContext(Dispatchers.IO) {
-        val reply = probeReply(context)
-        when {
-            reply.exceptionOrNull() is ConnectException -> HelperPresence.ABSENT
-            reply.isSuccess -> HelperPresence.RUNNING
-            else -> HelperPresence.UNKNOWN
-        }
-    }
-
     enum class QuitResult { STOPPED, BUSY, NOT_RUNNING, FAILED }
 
     /**
@@ -541,24 +497,15 @@ object ExperimentalCaptureDaemon {
      * needs a verified ADB session.
      */
     suspend fun quit(context: Context): QuitResult = withContext(Dispatchers.IO) {
-        when (helperPresence(context)) {
-            HelperPresence.ABSENT -> return@withContext QuitResult.NOT_RUNNING
-            HelperPresence.UNKNOWN -> return@withContext QuitResult.FAILED
-            HelperPresence.RUNNING -> Unit
-        }
+        if (!probe(context)) return@withContext QuitResult.NOT_RUNNING
         val reply = runCatching {
             open(context, 'Q').use { it.getInputStream().bufferedReader().readLine()?.trim() }
-        }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+        }.getOrNull()
         when (reply) {
             "BUSY" -> QuitResult.BUSY
             "BYE" -> {
                 var gone = false
-                repeat(10) {
-                    if (!gone) {
-                        delay(200)
-                        gone = helperPresence(context) == HelperPresence.ABSENT
-                    }
-                }
+                repeat(10) { if (!gone) { delay(200); gone = !probe(context) } }
                 if (gone) {
                     message.value = "Recording helper stopped."
                     QuitResult.STOPPED
@@ -580,7 +527,7 @@ object ExperimentalCaptureDaemon {
             sock.getInputStream().bufferedReader().readLine()?.trim()
                 ?.takeIf { it.isNotBlank() && it != "UNAVAILABLE" }?.take(600)
         }
-    }.onFailure { if (it is CancellationException) throw it }.getOrNull()
+    }.getOrNull()
 
     /** Daemon protocol returns complete, finished call files one filename per line. */
     suspend fun pending(context: Context): List<String> = withContext(Dispatchers.IO) {
@@ -624,44 +571,21 @@ object ExperimentalCaptureDaemon {
                         attrs["call"] == "1" && attrs["recording"] == "0" &&
                         attrs["mode"] == "0"
                 }
-            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+            }.getOrDefault(false)
         }
-
-    val watcherIssue = MutableStateFlow<String?>(null)
 
     /** An authenticated, read-only recorder health inspection. Never disrupt an ongoing call. */
     suspend fun watchHealth(context: Context, auditCallHistory: Boolean = true): Pair<Boolean, String> = withContext(Dispatchers.IO) {
-        val report = runCatching {
+        val snapshot = runCatching {
             open(context, 'W').use { socket ->
-                socket.getInputStream().bufferedReader().readLine().orEmpty()
+                RecordingWatchHealth.parse(
+                    socket.getInputStream().bufferedReader().readLine().orEmpty()
+                )
             }
-        }
-        val failure = report.exceptionOrNull()
-        if (failure is CancellationException) throw failure
-        val snapshot = report.getOrNull()?.let(RecordingWatchHealth::parse)
-        if (snapshot == null) {
-            // Never leave an optimistic VoIP armed indicator after the
-            // authenticated watcher becomes unavailable or malformed.
-            voipArmed.value = false
-            voipMessage.value = "VoIP watcher status unavailable; reconnect recorder to verify."
-            val detail = RecordingWatchHealth.unavailableDetail(failure)
-            watcherIssue.value = detail
-            if (auditCallHistory) com.vrec.app.Log.w("Call watcher: $detail", failure)
-            return@withContext false to "$detail; call log coverage not checked"
-        }
+        }.getOrNull()
         val mode = requestedMode(context, Prefs.recordingEnabled(context))
-        val simHealthy = RecordingWatchHealth.healthy(snapshot, mode)
-        val voipExpected = mode != 0 && EnhancedCapturePreferences.voipPackages(context).isNotEmpty()
-        // Treat the shell's WATCH reply as authoritative, not a cached
-        // acknowledgement from an earlier mode or process lifetime.
-        voipArmed.value = voipExpected && snapshot.voipArmed
-        if (voipExpected && !voipArmed.value) {
-            voipMessage.value = "VoIP watcher is not armed; check shell recorder diagnostics."
-        }
-        val issue = RecordingWatchHealth.issue(snapshot, mode, voipExpected)
-        watcherIssue.value = issue
-        val watcherHealthy = issue == null
-        val missed = if (auditCallHistory && simHealthy && !snapshot.inCall) {
+        val watcherHealthy = RecordingWatchHealth.healthy(snapshot, mode)
+        val missed = if (auditCallHistory && snapshot != null && watcherHealthy && !snapshot.inCall) {
             val starts = com.vrec.app.calls.MissedCallWatchAudit.recentCellularCalls(
                 context, snapshot.startedAt
             )
@@ -671,13 +595,10 @@ object ExperimentalCaptureDaemon {
                 )
             }
         } else null
-        if (missed == true) {
-            watcherIssue.value = "The call log contains a recent call not observed by the recorder"
-        }
         (watcherHealthy && missed != true) to when (missed) {
             true -> "The call log contains a recent call not observed by the recorder"
-            false -> (issue ?: RecordingWatchHealth.verdict(snapshot, mode)) + "; no missing calls found"
-            null -> (issue ?: RecordingWatchHealth.verdict(snapshot, mode)) + "; call log coverage not checked"
+            false -> RecordingWatchHealth.verdict(snapshot, mode) + "; no missing calls found"
+            null -> RecordingWatchHealth.verdict(snapshot, mode) + "; call log coverage not checked"
         }
     }
 
@@ -690,7 +611,7 @@ object ExperimentalCaptureDaemon {
                 open(context, 'C').use { socket ->
                     socket.getInputStream().bufferedReader().readLine()?.trim() == "ANSWER STARTED"
                 }
-            }.onFailure { if (it is CancellationException) throw it }.getOrDefault(false)
+            }.getOrDefault(false)
         }
 
     /** Start a new shell segment during an independently confirmed active call.
@@ -710,10 +631,14 @@ object ExperimentalCaptureDaemon {
                     }
                     filename
                 }
-            }.onFailure { if (it is CancellationException) throw it }
+            }
         }
 
     /** Imports only fully muxed files and only deletes the shell copy on success. */
+    /** Keep shell imports from colliding with validated local backup publication. */
+    internal suspend fun <T> coordinateRecordingImport(block: suspend () -> T): T =
+        importMutex.withLock { block() }
+
     suspend fun collect(context: Context): Result<Int> = withContext(Dispatchers.IO) {
         importMutex.withLock {
         runCatching {
@@ -751,28 +676,25 @@ object ExperimentalCaptureDaemon {
                     " flowPresent=" + (!caller?.flowDirection.isNullOrBlank()) +
                     " mediaPresent=" + (!caller?.mediaType.isNullOrBlank()))
                 val dest = File(RecordingStore.dir(context), name.removeSuffix(".dat") + ".ogg")
+                if (dest.exists() && dest.length() > 100L &&
+                    RecordingStore.hasValidMetadata(dest)) {
+                    // A completed import already has audio AND metadata.
+                    // Preserve the shell original if a prior import crashed
+                    // after publishing audio but before metadata was written.
+                    delete(context, name)
+                    continue
+                }
                 val temp = File(dest.parentFile, dest.name + ".tmp")
-                var stage = ImportBatchPolicy.Stage.STORAGE
+                // Never leave a stale partial import as a valid recording.
+                if (dest.exists() && !RecordingStore.hasValidMetadata(dest)) {
+                    check(dest.delete()) { "Cannot remove incomplete previous import" }
+                }
+                temp.delete()
+                var packets = 0L
                 try {
-                    check(dest.isAbsolute && dest.parentFile?.isDirectory == true) {
-                        "Recording directory unavailable"
-                    }
-                    RecordingAudioPublisher.recover(dest, RecordingStore::hasValidMetadata)
-                    if (dest.exists() && OggIntegrityVerifier.valid(dest) &&
-                        RecordingStore.hasValidMetadata(dest)) {
-                        // A previous import completed before the shell copy was removed.
-                        delete(context, name)
-                        continue
-                    }
-                    // Keep any existing recording until a replacement is fully
-                    // transferred and validated. Failure must not erase local audio.
-                    if (temp.exists()) check(temp.delete()) { "Cannot replace partial import" }
-                    stage = ImportBatchPolicy.Stage.AUDIO
-                    var durationMs = 0L
-                    val packets = open(context, 'F', nameBytes(name)).use { sock ->
+                    open(context, 'F', nameBytes(name)).use { sock ->
                         sock.soTimeout = 30_000
-                        AudioStream(sock).use readStream@{ stream ->
-                            if (stream.unavailable) return@readStream null
+                        AudioStream(sock).use { stream ->
                             check(stream.codecId.equals("opus", ignoreCase = true)) {
                                 "Expected Opus data, got " + stream.codecId
                             }
@@ -780,6 +702,7 @@ object ExperimentalCaptureDaemon {
                                 ?: error("No Opus stream configuration")
                             check(config.isConfig) { "Missing Opus config header" }
                             temp.outputStream().use { output ->
+                                // MediaMuxer can work from a FileDescriptor with full rights.
                                 OpusOggWriter(output.fd, config.data).use { muxer ->
                                     while (true) {
                                         val packet = stream.readPacket() ?: break
@@ -787,27 +710,21 @@ object ExperimentalCaptureDaemon {
                                             muxer.write(packet.data, packet.pts)
                                         }
                                     }
-                                    durationMs = (muxer.durationSeconds * 1000.0).toLong()
-                                    muxer.packets
+                                    packets = muxer.packets
                                 }
                             }
                         }
-                    }
-                    if (packets == null) {
-                        com.vrec.app.Log.i("Capture diagnostic: shell recording unavailable during fetch")
-                        continue
                     }
                     com.vrec.app.Log.i("Capture diagnostic: shell import packets=" + packets + " bytes=" + temp.length() + " file=" + name)
                     require(packets > 0 && temp.length() > 100L) {
                         "Recorder returned no useful Opus packets"
                     }
-                    // The publisher verifies the Ogg pages before publication.
-                    // Avoid another full-file scan for long recordings.
-                    require(durationMs > 0L) { "Invalid Opus packet duration" }
+                    check(temp.renameTo(dest)) { "Cannot finalize recording" }
+                    val durationMs = packets * 20L
                     val voip = direction == CallDirection.VOIP
                     val health = recordingHealth(context, name)
                     if (ImportBatchPolicy.shouldDiscardSilent(Prefs.discardSilent(context), health)) {
-                        check(temp.delete()) { "Cannot discard confirmed silent audio" }
+                        check(dest.delete()) { "Cannot discard confirmed silent audio" }
                         if (caller != null) journal.consumeMatch(context, caller)
                         else journal.consume(context, started, identity.appPackage)
                         delete(context, name)
@@ -827,9 +744,8 @@ object ExperimentalCaptureDaemon {
                             com.vrec.app.calls.CallInfo.describe(context, number)
                                 ?.takeIf { it != number }
                         }
-                    stage = ImportBatchPolicy.Stage.METADATA
                     check(RecordingStore.writeMeta(
-                        temp, direction, contactName ?: caller?.number ?:
+                        dest, direction, contactName ?: caller?.number ?:
                             ShellVoipLabels.forPackage(caller?.packageName ?: identity.appPackage), label,
                         silent = health?.contains("BOTH_CHANNELS_QUIET") == true ||
                             health?.contains("NO_AUDIO") == true,
@@ -851,9 +767,6 @@ object ExperimentalCaptureDaemon {
                         endedAtOverride = started + durationMs,
                         audioHealth = health,
                     )) { "Cannot save recording metadata" }
-                    stage = ImportBatchPolicy.Stage.STORAGE
-                    check(RecordingStore.carryUserEdits(dest, temp)) { "Could not preserve recording edits" }
-                    RecordingAudioPublisher.publish(temp, dest, RecordingStore::hasValidMetadata)
                     com.vrec.app.Log.i("Capture diagnostic: saved shell recording bytes=" + dest.length() + " durationMs=" + durationMs + " audioHealth=" + (health ?: "unavailable"))
                     // A valid Ogg file is not evidence that both voices were captured.
                     // Warn on suspicious VoIP channel levels, but never discard
@@ -881,20 +794,14 @@ object ExperimentalCaptureDaemon {
                     // recordings in the list. Preserve the shell original;
                     // only temporary app-side output is discarded.
                     Log.w(TAG, "Import failed for " + name, t)
-                    com.vrec.app.Log.w("Capture diagnostic: shell recording import failed stage=" + stage.name +
-                        " file=" + name + " cause=" + t.javaClass.simpleName + ": " + (t.message ?: "unknown"))
+                    com.vrec.app.Log.w("Capture diagnostic: shell recording import failed file=" + name + " cause=" + t.javaClass.simpleName + ": " + (t.message ?: "unknown"))
+                    temp.delete()
                     failures++
                     com.vrec.app.recording.RecordingFailureNotice.warn(
-                        context,
-                        if (stage == ImportBatchPolicy.Stage.AUDIO) AudioImportDiagnostic.warning(t)
-                        else ImportBatchPolicy.warning(stage),
-                        keepUntilDismissed = true)
+                        context, "A recording could not be saved. Check free storage and Diagnostics; " +
+                            "the original shell capture was kept for retry.", keepUntilDismissed = true)
                     if (firstFailure == null) firstFailure = t.message ?: t.javaClass.simpleName
-                } finally {
-                    if (temp.isAbsolute) {
-                        temp.delete()
-                        File(temp.parentFile, temp.name + ".json").delete()
-                    }
+                    continue
                 }
             }
             message.value = ImportBatchPolicy.message(collected, failures)
@@ -903,39 +810,19 @@ object ExperimentalCaptureDaemon {
             }
             collected
         }.onFailure {
-            if (it is CancellationException) throw it
             message.value = "Import failed: " + it.message
         }
         }
     }
 
-    private suspend fun delete(context: Context, name: String): Boolean {
-        repeat(3) { attempt ->
-            val removed = try {
-                open(context, 'D', nameBytes(name)).use { socket ->
-                    socket.soTimeout = 10_000
-                    socket.getInputStream().bufferedReader().readLine()?.trim() == "OK"
-                }
-            } catch (cancelled: CancellationException) {
-                throw cancelled
-            } catch (failure: Exception) {
-                com.vrec.app.Log.w("Shell cleanup attempt failed", failure)
-                false
-            }
-            if (removed) return true
-            if (attempt < 2) delay(200L * (attempt + 1))
+    private fun delete(context: Context, name: String) {
+        runCatching {
+            open(context, 'D', nameBytes(name)).use { it.getInputStream().read() }
         }
-        com.vrec.app.Log.w("Shell cleanup unconfirmed after bounded retries; saved audio remains intact")
-        com.vrec.app.recording.RecordingFailureNotice.warn(
-            context, "Shell cleanup is pending. Saved audio is safe; cleanup will retry later.")
-        return false
     }
 
     suspend fun readLog(): String = withContext(Dispatchers.IO) {
         runCatching { runShell( "tail -n 80 " + LOG_PATH) }
-            .getOrElse {
-                if (it is CancellationException) throw it
-                "Log unavailable: " + it.message
-            }
+            .getOrElse { "Log unavailable: " + it.message }
     }
 }

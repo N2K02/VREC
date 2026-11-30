@@ -5,7 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-/** Keep VREC's recording shortcuts in the persistent bottom bar, not Home's Explore area. */
+/** One library entry on Home, with only Home, Settings and Quit in the bottom bar. */
 class RecordingsBottomNavigationContractTest {
     private fun mainSource(): String {
         val relative = "com/vrec/app/MainActivity.kt"
@@ -15,32 +15,26 @@ class RecordingsBottomNavigationContractTest {
         ).firstOrNull { it.isFile }?.readText() ?: error("Missing $relative")
     }
 
-    @Test fun secondBottomTabOpensRecordingsAndHasCorrectSelection() {
+    @Test fun bottomBarKeepsHomeSettingsAndQuitInThatOrder() {
         val source = mainSource()
         val nav = source.substringAfter("NavigationBar(").substringBefore("onClick = {")
-        val home = nav.indexOf("Triple(Screen.HOME, \"Home\"")
-        val recordings = nav.indexOf("Triple(Screen.RECORDINGS, \"Recordings\"")
-        val settings = nav.indexOf("Triple(Screen.SETTINGS, \"Settings\"")
-        assertTrue("Home, Recordings, Settings must appear in that order", home >= 0 && home < recordings && recordings < settings)
-        assertTrue(source.indexOf("label = { Text(\"Quit\") }") > source.indexOf("Triple(Screen.SETTINGS, \"Settings\""))
-        assertTrue(source.contains("Screen.RECORDINGS -> screen == Screen.RECORDINGS"))
-        assertTrue(source.contains("onClick = { navigateTo(destination) }"))
+        val home = nav.indexOf("Triple(Screen.HOME")
+        val settings = nav.indexOf("Triple(Screen.SETTINGS")
+        assertTrue(home >= 0 && home < settings)
+        assertFalse(nav.contains("Triple(Screen.RECORDINGS"))
+        assertTrue(source.indexOf("label = { Text(\"Quit\") }") > source.indexOf("Triple(Screen.SETTINGS"))
         assertTrue(source.contains("Screen.RECORDINGS -> androidx.compose.foundation.layout.Box("))
-        assertTrue(source.contains("RecordingsList()"))
+        assertTrue(source.contains("initialRecordingPath = initialRecordingPath"))
     }
 
-    @Test fun homeRemovesExploreShortcutsButKeepsRecordingAndSetup() {
+    @Test fun homeHasOneRecordingsEntryAndAPrimaryRecorderCard() {
         val source = mainSource()
         val home = source.substringAfter("private fun HomeScreen(").substringBefore("private fun RecordingMasterCard(")
         assertFalse(home.contains("Text(\"Explore\""))
-        assertFalse(home.contains("NavigationCard("))
-        assertFalse(source.contains("private fun NavigationCard("))
         assertTrue(home.contains("RecordingMasterCard("))
-        assertTrue(home.contains("Text(\"Recording dashboard\""))
-        assertFalse(home.contains("Text(\"ADB is not ready · Review USB setup\""))
-        assertTrue(home.contains("com.vrec.app.ui.ShizukuHomeCard(onManageAdb = onOpenAdb)"))
-        assertFalse(home.contains("com.vrec.app.ui.LocalAdbHomeCard("))
-        assertTrue(source.contains("settingsSection = \"ADB\""))
-        assertTrue(source.contains("Screen.HOME -> HomeScreen("))
+        assertTrue(home.contains("onClick = onOpenRecordings"))
+        assertTrue(source.contains("onOpenRecordings = { navigateTo(Screen.RECORDINGS) }"))
+        assertTrue(home.contains("onManageConnection()"))
+        assertFalse(home.contains("LocalAdbHomeCard("))
     }
 }

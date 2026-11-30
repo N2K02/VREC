@@ -1,6 +1,5 @@
 package com.vrec.app
 
-import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon.HelperPresence
 import com.vrec.app.recording.RecordingService
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -9,10 +8,10 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class VrecQuitSafetyTest {
-    @Test fun onlyAnAbsentHelperAllowsQuitWithoutAnAcknowledgement() {
-        assertFalse(VrecQuitSafety.canQuitWithoutHelper(HelperPresence.UNKNOWN))
-        assertFalse(VrecQuitSafety.canQuitWithoutHelper(HelperPresence.RUNNING))
-        assertTrue(VrecQuitSafety.canQuitWithoutHelper(HelperPresence.ABSENT))
+    @Test fun unreachablePreviouslyAuthorizedHelperCannotBeTreatedAsIdle() {
+        org.junit.Assert.assertFalse(VrecQuitSafety.canQuitWithoutHelper(true, false))
+        org.junit.Assert.assertFalse(VrecQuitSafety.canQuitWithoutHelper(false, true))
+        org.junit.Assert.assertTrue(VrecQuitSafety.canQuitWithoutHelper(false, false))
     }
 
     @Test fun activeRecordingAndShellAreNeverEligibleForQuit() {
@@ -33,6 +32,23 @@ class VrecQuitSafetyTest {
             { steps += "exit"; true },
         ))
         assertEquals(listOf("disable", "import", "exit"), steps)
+    }
+
+    @Test fun backendSwitchPreservesPriorRecordingSettingOnlyAfterActivation() {
+        for (wasEnabled in listOf(false, true)) {
+            for (activated in listOf(false, true)) {
+                val steps = mutableListOf<String>()
+                assertEquals(activated, VrecQuitSafety.finishBackendSwitch(
+                    recordingWasEnabled = wasEnabled,
+                    activateBackend = { steps += "activate"; activated },
+                    restoreRecordingPreference = { steps += "restore" },
+                ))
+                assertEquals(
+                    if (wasEnabled && activated) listOf("activate", "restore") else listOf("activate"),
+                    steps,
+                )
+            }
+        }
     }
 
     @Test fun failureDoesNotDisconnectOrProceedToLaterStages() = runBlocking {

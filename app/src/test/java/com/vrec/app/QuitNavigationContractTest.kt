@@ -17,6 +17,11 @@ class QuitNavigationContractTest {
         assertTrue("Quit must import before disconnect", src.contains("VrecQuitSafety.sequence("))
         assertTrue("Quit must preserve failure recovery", src.contains("Safe shutdown was not confirmed"))
         assertTrue("Missing finishAndRemoveTask()", src.contains("finishAndRemoveTask()"))
+        val oldBackendStopped = src.indexOf("AdbLifecycle.quit(app)")
+        val switch = src.indexOf("selectedForNextOpen != null && !VrecQuitSafety.finishBackendSwitch(")
+        val activityFinish = src.indexOf("finishAndRemoveTask()", switch)
+        assertTrue("Only a switch after transport shutdown may restore the setting",
+            oldBackendStopped >= 0 && switch > oldBackendStopped && activityFinish > switch)
 
         assertTrue(
             "Quit must follow Settings in the bottom menu",
