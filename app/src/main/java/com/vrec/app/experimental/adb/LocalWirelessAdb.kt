@@ -68,6 +68,7 @@ object LocalWirelessAdb {
     )
 
     @Synchronized fun start(context: Context, userInitiated: Boolean = false) {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return
         val app = context.applicationContext
         if (AdbLifecycle.quitting || AdbUserChoices.manuallyStopped(app)) return
         val adb = SharedAdbHostAdapter.core(app)
@@ -97,6 +98,7 @@ object LocalWirelessAdb {
 
     /** Codes may come only from the user-enabled VRec Settings accessibility reader. */
     fun pair(context: Context, code: String, pairingPort: Int? = null) {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return
         start(context)
         val adb = observedCore ?: return
         val port = pairingPort?.takeIf { it in 1..65535 } ?: adb.state.value.pairingPort ?: return
@@ -109,10 +111,12 @@ object LocalWirelessAdb {
     }
 
     fun retry(context: Context) {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return
         start(context, userInitiated = true)
     }
 
     fun promoteVerifiedShellToTcp(context: Context) {
+        if (ConnectionBackend.active != ConnectionBackend.ADB) return
         if (AdbLifecycle.quitting ||
             com.vrec.app.calls.CallMonitor.hasLiveCall() ||
             com.vrec.app.recording.AdbFallbackNotice.enhancedActive.value) return

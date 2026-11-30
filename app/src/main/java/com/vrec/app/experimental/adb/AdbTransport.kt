@@ -15,10 +15,20 @@ object AdbTransport {
     const val LOOPBACK = "127.0.0.1"
     const val LEGACY_TCP_PORT = 5555
 
-    val isConnected: Boolean get() = SharedAdbHostAdapter.current()?.state?.value?.connected == true
+    val isConnected: Boolean get() = when (ConnectionBackend.active) {
+        ConnectionBackend.ADB -> SharedAdbHostAdapter.current()?.state?.value?.connected == true
+        ConnectionBackend.SHIZUKU -> ShizukuHostAdapter.current()?.isConnected == true
+    }
     val lastKnownConnected: Boolean get() = isConnected
 
-    private fun core(context: Context) = SharedAdbHostAdapter.core(context.applicationContext)
+    private fun core(context: Context): AdbCore {
+        requireAdb()
+        return SharedAdbHostAdapter.core(context.applicationContext)
+    }
+
+    private fun requireAdb() = check(ConnectionBackend.active == ConnectionBackend.ADB) {
+        "Select ADB before using its pairing or TCP controls"
+    }
     private fun existing(): AdbCore = checkNotNull(SharedAdbHostAdapter.current()) {
         "ADB has not been initialized; independent transport fallback is forbidden"
     }
@@ -50,9 +60,17 @@ object AdbTransport {
     }
 
     suspend fun exec(command: String, timeoutMs: Long = 15_000L): Result<String> =
-        result { existing().execVerified(command, timeoutMs) }
+        result {
+            when (ConnectionBackend.active) {
+                ConnectionBackend.ADB -> existing().execVerified(command, timeoutMs)
+                ConnectionBackend.SHIZUKU -> checkNotNull(ShizukuHostAdapter.current()) {
+                    "Shizuku is not ready; open connection settings"
+                }.execVerified(command, timeoutMs)
+            }
+        }
 
     suspend fun switchToTcpip(port: Int = LEGACY_TCP_PORT): Result<Unit> = result {
+        requireAdb()
         require(port == LEGACY_TCP_PORT)
         val adb = existing()
         if (adb.state.value.connected &&
@@ -65,10 +83,16 @@ object AdbTransport {
     }
 
     suspend fun switchToUsb(): Result<Unit> = result {
+        requireAdb()
         check(existing().disableTcp()) { "Could not confirm TCP/5555 shutdown" }
     }
 
     /** Ordinary cleanup retains authorization; only Quit persists manual Stop. */
     suspend fun disconnect() = close()
-    suspend fun close() { SharedAdbHostAdapter.current()?.disconnectIdle() }
+    suspend fun close() {
+        when (ConnectionBackend.active) {
+            ConnectionBackend.ADB -> SharedAdbHostAdapter.current()?.disconnectIdle()
+            ConnectionBackend.SHIZUKU -> ShizukuHostAdapter.current()?.disconnectIdle()
+        }
+    }
 }

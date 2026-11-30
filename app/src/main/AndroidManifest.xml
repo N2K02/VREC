@@ -47,6 +47,8 @@
          recording cards can show their real installed icons and app labels.
          Uninstalled or unlisted apps retain the generic icon fallback. -->
     <queries>
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="dev.n2k02.localadb" />
         <package android:name="com.whatsapp" />
         <package android:name="com.whatsapp.w4b" />
         <package android:name="org.telegram.messenger" />
@@ -64,6 +66,13 @@
         android:label="VREC"
         android:supportsRtl="true"
         android:theme="@style/Theme.VREC">
+
+        <provider android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true" android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
 
         <activity
             android:name=".MainActivity"

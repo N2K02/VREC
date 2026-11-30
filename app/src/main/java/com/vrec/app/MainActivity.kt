@@ -107,6 +107,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import com.vrec.app.ui.RecordingsList
+import com.vrec.app.experimental.adb.ConnectionBackend
 import com.vrec.app.ui.SettingsScreen
 import com.vrec.app.ui.SetupScreen
 import com.vrec.app.ui.rememberReadiness
@@ -133,7 +134,8 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         // Android 17 gates this-phone localhost discovery for target API 37.
         // Android grants this only through its permission dialog.
-        if (dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(this) &&
+        if (ConnectionBackend.active == ConnectionBackend.ADB &&
+            dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(this) &&
             !dev.n2k02.adb.core.AdbNetworkAccess.granted(this)) {
             requestPermissions(arrayOf(dev.n2k02.adb.core.AdbNetworkAccess.PERMISSION), 3701)
         }
@@ -176,6 +178,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     val quitContext = LocalContext.current
     val quitScope = rememberCoroutineScope()
     var quitting by remember { mutableStateOf(false) }
+    var pendingBackend by remember { mutableStateOf<ConnectionBackend?>(null) }
 
     LaunchedEffect(openAdbSetup) {
         if (openAdbSetup) {
@@ -217,7 +220,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
         topBar = {
             VrecBrandHeader(
                 title = if (screen == Screen.SETTINGS) {
-                    settingsSection ?: "Settings"
+                    if (settingsSection == "ADB connection") "Connection" else settingsSection ?: "Settings"
                 } else title,
                 screen = screen,
             )
@@ -276,12 +279,13 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                                 if (!VrecQuitSafety.idle(
                                         RecordingService.state.value,
                                         AdbFallbackNotice.enhancedActive.value,
-                                        CallMonitor.isRecording)) {
+                                        CallMonitor.isRecording || CallMonitor.hasLiveCall())) {
                                     RecordingFailureNotice.warn(quitContext,
                                         "Recording is active. Finish the call and save its audio before quitting.")
                                     return@NavigationBarItem
                                 }
                                 quitting = true
+                                val selectedForNextOpen = pendingBackend
                                 quitScope.launch {
                                     val app = quitContext.applicationContext
                                     try {
@@ -317,6 +321,10 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                                         LiveUpdater.controller.cancel()
                                         RecordingFailureNotice.dismiss(app)
                                         com.vrec.app.experimental.adb.AdbLifecycle.quit(app)
+                                        if (selectedForNextOpen != null &&
+                                            !ConnectionBackend.activateAfterQuit(app, selectedForNextOpen)) {
+                                            RecordingFailureNotice.warn(app, "Could not save the connection choice. Reopen VREC to retry.")
+                                        }
                                         (quitContext as? ComponentActivity)?.finishAndRemoveTask()
                                     } catch (cancelled: kotlinx.coroutines.CancellationException) {
                                         throw cancelled
@@ -341,7 +349,13 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     ) { padding ->
         Surface(Modifier.fillMaxSize().padding(padding)) {
             when (screen) {
-                Screen.HOME -> HomeScreen(onOpenRecordings = { navigateTo(Screen.RECORDINGS) })
+                Screen.HOME -> HomeScreen(
+                    onOpenRecordings = { navigateTo(Screen.RECORDINGS) },
+                    onManageConnection = {
+                        navigateTo(Screen.SETTINGS)
+                        settingsSection = "ADB connection"
+                    },
+                )
                 Screen.RECORDINGS -> androidx.compose.foundation.layout.Box(
                     Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 8.dp),
                 ) { RecordingsList() }
@@ -350,6 +364,8 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                     onSectionChange = { settingsSection = it },
                     onOpenUpdates = { navigateTo(Screen.UPDATE, fromSettings = true) },
                     onOpenRecordings = { navigateTo(Screen.RECORDINGS, fromSettings = true) },
+                    pendingBackend = pendingBackend,
+                    onBackendChoice = { if (!quitting) pendingBackend = it.takeUnless { next -> next == ConnectionBackend.active } },
                 )
                 Screen.UPDATE -> UpdateScreen()
             }
@@ -479,7 +495,7 @@ private fun VrecRecordingMiniBar(state: RecordingService.State, onOpen: () -> Un
 }
 
 @Composable
-private fun HomeScreen(onOpenRecordings: () -> Unit) {
+private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> Unit) {
     val context = LocalContext.current
     val ready = rememberReadiness()
     val recState by RecordingService.state.collectAsState()
@@ -562,7 +578,9 @@ private fun HomeScreen(onOpenRecordings: () -> Unit) {
         Text("Connection & access", style = MaterialTheme.typography.titleSmall,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
-        com.vrec.app.ui.LocalAdbHomeCard(
+        if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+            com.vrec.app.ui.ShizukuHomeCard(onManageAdb = onManageConnection)
+        } else com.vrec.app.ui.LocalAdbHomeCard(
             recordingActive = recState is RecordingService.State.Recording || enhancedActive,
             standardRecording = false,
         )
@@ -579,7 +597,7 @@ private fun HomeScreen(onOpenRecordings: () -> Unit) {
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.error)
-                    Text("The ADB shell helper is not ready. Calls will not be recorded until enhanced capture is restored. Reconnect ADB and check System Status.",
+                    Text("The recording helper is not ready. Reconnect ${ConnectionBackend.active.title} to restore call recording.",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }

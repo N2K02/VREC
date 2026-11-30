@@ -87,7 +87,7 @@ object AdbLifecycle {
                 .onFailure { Log.w("ADB watchdog cancel unavailable", it) }
             requestRecovery(app, "app opened")
         }
-        if (wifiCallback == null) {
+        if (ConnectionBackend.active == ConnectionBackend.ADB && wifiCallback == null) {
             val cm = app.getSystemService(ConnectivityManager::class.java) ?: return
             val callback = object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
@@ -241,6 +241,7 @@ object AdbLifecycle {
         withContext(NonCancellable + Dispatchers.IO) {
             transportMutex.withLock { AdbTransport.close() }
             SharedAdbHostAdapter.shutdown()
+            ShizukuHostAdapter.shutdown()
             ExperimentalRecording.refreshConnectionStatus()
         }
         Log.i("Quit: background ADB recovery, discovery and listeners stopped")

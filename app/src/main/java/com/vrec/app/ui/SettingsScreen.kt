@@ -70,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import com.vrec.app.LiveUpdater
 import dev.n2k02.updater.hasPendingUpdate
 import com.vrec.app.Prefs
+import com.vrec.app.experimental.adb.ConnectionBackend
 
 @Composable
 fun SettingsScreen(
@@ -77,6 +78,8 @@ fun SettingsScreen(
     onSectionChange: (String?) -> Unit,
     onOpenUpdates: () -> Unit = {},
     onOpenRecordings: () -> Unit = {},
+    pendingBackend: ConnectionBackend? = null,
+    onBackendChoice: (ConnectionBackend) -> Unit = {},
 ) {
     val updateStatus by LiveUpdater.controller.status.collectAsState()
     val context = LocalContext.current
@@ -121,7 +124,7 @@ fun SettingsScreen(
                 Triple("Recording", "Automatic recording and silent files", Icons.Rounded.Mic),
                 Triple("Floating controls", "Small recording overlay", Icons.Rounded.Notifications),
                 Triple("VoIP", "Internet call recording", Icons.Rounded.Call),
-                Triple("ADB connection", "Automatic pairing, reboot recovery and network access", Icons.Rounded.Settings),
+                Triple("ADB connection", "Choose ADB or Shizuku and manage access", Icons.Rounded.Settings),
             ).forEach { (name, detail, icon) ->
                 ListItem(
                     headlineContent = { Text(name) },
@@ -253,22 +256,41 @@ fun SettingsScreen(
         }
 
         if (section == "ADB connection") {
-            val shared = remember(context.applicationContext) {
-                com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
+            SettingCard("Connection backend") {
+                val active = ConnectionBackend.active
+                Text("Active: ${active.title}")
+                ConnectionBackend.entries.forEach { backend ->
+                    androidx.compose.material3.FilterChip(
+                        selected = (pendingBackend ?: active) == backend,
+                        onClick = { onBackendChoice(backend) },
+                        enabled = !methodLocked,
+                        label = { Text(backend.title) },
+                    )
+                }
+                if (pendingBackend != null) {
+                    Text("To switch to ${pendingBackend.title}, tap Quit, then reopen VREC. Setup and recording stay on the current backend until safe shutdown completes.")
+                }
             }
-            dev.n2k02.adb.core.AdbPageLifecycle(shared)
-            dev.n2k02.adb.core.AdbConnectionSettingsPage(
-                    adb = shared,
-                    accessibilityEnabled = remember(resumeTick) {
-                        VrecAccessibilityService.isEnabled(context)
-                    },
-                    onOpenAccessibility = {
-                        context.startActivity(
-                            Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        )
-                    },
-                )
+            if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+                ShizukuSettingsPage()
+            } else {
+                val shared = remember(context.applicationContext) {
+                    com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
+                }
+                dev.n2k02.adb.core.AdbPageLifecycle(shared)
+                dev.n2k02.adb.core.AdbConnectionSettingsPage(
+                        adb = shared,
+                        accessibilityEnabled = remember(resumeTick) {
+                            VrecAccessibilityService.isEnabled(context)
+                        },
+                        onOpenAccessibility = {
+                            context.startActivity(
+                                Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            )
+                        },
+                    )
+            }
         }
 
         if (section == "VoIP") SettingCard("VoIP") {

@@ -26,7 +26,7 @@ class HomeDashboardVisualContractTest {
         assertTrue(main.contains("RecordingMasterCard("))
         assertTrue(main.contains("enabled = recordingEnabled,"))
         assertTrue(main.contains("shellActive = enhancedActive,"))
-        assertTrue(main.contains("Screen.HOME -> HomeScreen(onOpenRecordings = { navigateTo(Screen.RECORDINGS) })"))
+        assertTrue(main.contains("onOpenRecordings = { navigateTo(Screen.RECORDINGS) }"))
     }
 
     @Test fun homeCardsShareDistinctSurfacesAndReadableMetricColumns() {

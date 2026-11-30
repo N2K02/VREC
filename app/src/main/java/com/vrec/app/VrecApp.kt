@@ -6,6 +6,7 @@ import com.vrec.app.update.AppUpdater
 class VrecApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        com.vrec.app.experimental.adb.ConnectionBackend.initialize(this)
         // Initialize diagnostics before updater, ADB discovery and recovery can emit events.
         Log.initialize(this)
         AppUpdater.init(this, repo = "N2K02/VREC", appName = "VREC")
