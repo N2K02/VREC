@@ -60,3 +60,10 @@ jobs:
             gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
           fi
           test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Print Android lint errors on failure
+        if: failure()
+        run: |
+          report=$(find app/build -name lint-results-debug.txt -print -quit 2>/dev/null || true)
+          if [ -n "$report" ]; then
+            grep -E -A 3 ': Error:' "$report" || true
+          fi

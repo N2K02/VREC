@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -58,6 +59,22 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertNotIn("gh release", verify)
         self.assertIn("testDebugUnitTest", verify)
         self.assertIn("assembleDebug", verify)
+
+    def test_telecom_observer_only_enabled_on_supported_android(self):
+        main = ROOT / 'app/src/main'
+        manifest = ET.parse(main / 'AndroidManifest.xml')
+        android = '{http://schemas.android.com/apk/res/android}'
+        tools = '{http://schemas.android.com/tools}'
+        service = next(s for s in manifest.findall('./application/service')
+                       if s.get(android + 'name') == '.calls.VrecInCallService')
+        self.assertEqual(service.get(android + 'enabled'), '@bool/vrec_in_call_service_enabled')
+        self.assertEqual(service.get(android + 'permission'), 'android.permission.BIND_INCALL_SERVICE')
+        self.assertEqual(service.get(tools + 'targetApi'), '31')
+        for subdir, enabled in [('values', 'false'), ('values-v31', 'true')]:
+            resources = ET.parse(main / 'res' / subdir / 'calls.xml')
+            node = resources.find("./bool[@name='vrec_in_call_service_enabled']")
+            self.assertIsNotNone(node)
+            self.assertEqual(node.text, enabled)
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
