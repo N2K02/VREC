@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.annotation.RequiresApi
 import com.vrec.app.Prefs
 import android.media.MediaMuxer
 import android.util.Log
@@ -176,8 +177,8 @@ object ExperimentalCaptureDaemon {
      * any broad storage permission. Remove it immediately after shell copying.
      * No keys, pairing codes or call data are included in this static JAR.
      */
+    @RequiresApi(Build.VERSION_CODES.Q)
     private fun stageViaDownloads(context: Context): ShellStagedJar {
-        check(Build.VERSION.SDK_INT >= 29) { "MediaStore Downloads needs Android 10+" }
         val name = "vrec-shell-" + java.util.UUID.randomUUID().toString() + ".jar"
         val values = ContentValues().apply {
             put(MediaStore.MediaColumns.DISPLAY_NAME, name)
@@ -299,8 +300,9 @@ object ExperimentalCaptureDaemon {
             val appStage = runCatching { stage(context) }.getOrNull()
             val directReadable = appStage != null && shellCanRead(appStage)
             val stagingRoute = ShellJarStagingPolicy.choose(directReadable, Build.VERSION.SDK_INT)
-            val sharedStage = if (stagingRoute == ShellJarStagingPolicy.Route.MEDIASTORE_DOWNLOADS)
-                stageViaDownloads(context) else null
+            val sharedStage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                stagingRoute == ShellJarStagingPolicy.Route.MEDIASTORE_DOWNLOADS
+            ) stageViaDownloads(context) else null
             val staged = when (stagingRoute) {
                 ShellJarStagingPolicy.Route.APP_EXTERNAL -> appStage
                     ?: error("App-specific shell staging path unavailable")

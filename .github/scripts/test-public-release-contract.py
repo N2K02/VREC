@@ -76,6 +76,26 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertIsNotNone(node)
             self.assertEqual(node.text, enabled)
 
+    def test_navigation_icons_are_qualified_for_api_27(self):
+        res = ROOT / 'app/src/main/res'
+        item = "./style/item[@name='android:windowLightNavigationBar']"
+        for qualifier, light_icons in [('values', 'true'), ('values-night', 'false')]:
+            self.assertIsNone(ET.parse(res / qualifier / 'themes.xml').find(item))
+            modern = ET.parse(res / (qualifier + '-v27') / 'themes.xml').find(item)
+            self.assertIsNotNone(modern)
+            self.assertEqual(modern.text, light_icons)
+
+    def test_platform_api_guards_preserve_legacy_paths(self):
+        java = ROOT / 'app/src/main/java/com/vrec/app'
+        metadata = (java / 'calls/CallMetadataResolver.kt').read_text()
+        self.assertIn('if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)', metadata)
+        self.assertIn('else PlatformPeople(null, emptyList())', metadata)
+        self.assertIn('extras.getBundle("android.callPersonCompat")', metadata)
+        self.assertIn('@RequiresApi(Build.VERSION_CODES.P)', metadata)
+        shell = (java / 'experimental/daemon/ExperimentalCaptureDaemon.kt').read_text()
+        self.assertIn('@RequiresApi(Build.VERSION_CODES.Q)', shell)
+        self.assertIn('if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&', shell)
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
