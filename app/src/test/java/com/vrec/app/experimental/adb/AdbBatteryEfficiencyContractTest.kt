@@ -198,9 +198,9 @@ class AdbBatteryEfficiencyContractTest {
     @Test fun interruptedShellImportIsRetriedWithoutDeletingOriginal() {
         val daemon = source("app/src/main/java/com/vrec/app/experimental/daemon/ExperimentalCaptureDaemon.kt")
         assertTrue(daemon.contains("RecordingStore.hasValidMetadata(dest)"))
-        assertTrue(daemon.contains("Cannot remove incomplete previous import"))
+        assertTrue(daemon.contains("Cannot overwrite an unverified local recording"))
         assertTrue(daemon.contains("if (t is CancellationException) throw t"))
-        assertTrue(daemon.contains("temp.delete()"))
+        assertTrue(daemon.contains("stage?.let(RecordingStore::cleanShellImportStage)"))
     }
 
     @Test fun manualStartUsesConfirmedShellAndNeverLegacyFacade() {

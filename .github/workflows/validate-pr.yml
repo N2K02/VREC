@@ -48,6 +48,10 @@ jobs:
           java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.CaptureHealthFileTest
           java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.PcmChannelHealthTest
           java -cp "$RUNNER_TEMP/vrec-shell-regression" com.genymobile.scrcpy.audio.AudioReadGuardTest
+          javac -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/RecordingTransfer.java \
+            shellserver/tests/RecordingTransferTest.java
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.RecordingTransferTest
       - name: Compile and test without publishing
         run: |
           if [ -f ./gradlew ]; then

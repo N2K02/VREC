@@ -26,7 +26,7 @@ class RecordingsBottomNavigationContractTest {
         assertFalse(nav.contains("screen == Screen.RECORDINGS"))
         assertTrue(source.indexOf("label = { Text(\"Quit\") }") > source.indexOf("Triple(Screen.SETTINGS"))
         assertTrue(source.contains("Screen.RECORDINGS -> androidx.compose.foundation.layout.Box("))
-        assertTrue(source.contains("initialRecordingPath = initialRecordingPath"))
+        assertTrue(source.contains("RecordingsList()"))
     }
 
     @Test fun homeHasOneRecordingsEntryAndAPrimaryRecorderCard() {

@@ -31,6 +31,10 @@ class RecordingIntegrityContractTest {
         assertTrue(daemon.contains("check(RecordingStore.writeMeta("))
         assertTrue(daemon.contains("startedAtOverride = started"))
         assertTrue(daemon.contains("audioHealth = health"))
+        assertTrue(daemon.indexOf("check(muxer.finish())") in 0 until daemon.indexOf("output.fd.sync()", daemon.indexOf("check(muxer.finish())")))
+        assertTrue(daemon.indexOf("RecordingStore.publishShellImport(temp, dest)") in
+            0 until daemon.lastIndexOf("delete(context, name)"))
+        assertTrue(daemon.contains("Recording storage is unavailable; shell originals retained"))
         assertTrue(daemon.indexOf("check(RecordingStore.writeMeta(") <
             daemon.indexOf("delete(context, name)", daemon.indexOf("check(RecordingStore.writeMeta(")))
         assertFalse(daemon.contains("sidecar.writeText("))

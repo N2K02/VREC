@@ -23,14 +23,19 @@ class WirelessAdbContractTest {
         assertFalse(transport.contains("AbsAdbConnectionManager"))
     }
 
-    @Test fun explicitSetupStartsDiscoveryAndNotificationCodeIsSupported() {
+    @Test fun explicitSetupStartsDiscoveryWithoutAnUnattendedPairingFallback() {
         val home = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
         val wireless = read("app/src/main/java/com/vrec/app/experimental/adb/LocalWirelessAdb.kt")
         val ui = read("app/src/main/java/com/vrec/app/ui/WirelessAdbSetupCard.kt")
         val manifest = read("app/src/main/AndroidManifest.xml")
         assertTrue(home.contains("AdbForegroundSetup.begin(context)"))
         assertTrue(wireless.contains("adb.acquireService()"))
-        assertTrue(ui.contains("AdbHomeSetupPage("))
+        assertTrue(ui.contains("onClick = { LocalWirelessAdb.openSettings(context) }"))
+        val openSettings = wireless.substringAfter("fun openSettings(context: Context)")
+            .substringBefore("@Synchronized fun stop")
+        assertTrue(openSettings.contains("start(context, userInitiated = true)"))
+        assertTrue(openSettings.contains("beginAutomaticPairingDiscovery()"))
+        assertFalse(ui.contains("AdbPageLifecycle("))
         assertFalse(ui.contains("OutlinedTextField"))
         assertFalse(wireless.contains("RemoteInput"))
         assertFalse(manifest.contains("VrecPairingReceiver"))

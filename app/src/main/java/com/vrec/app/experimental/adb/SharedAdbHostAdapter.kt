@@ -2,6 +2,8 @@ package com.vrec.app.experimental.adb
 
 import android.content.Context
 import android.os.SystemClock
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import dev.n2k02.adb.core.AdbCore
 import dev.n2k02.adb.core.AdbCoreRegistry
 import dev.n2k02.adb.core.AdbHostHooks
@@ -18,25 +20,27 @@ import dev.n2k02.adb.core.LocalAdbDiscovery
  * The calling service must retire legacy transport before adopting this instance.
  */
 internal object SharedAdbHostAdapter {
-    @Volatile private var active: AdbCore? = null
+    private val active = MutableStateFlow<AdbCore?>(null)
+    val session = active.asStateFlow()
 
     fun core(context: Context): AdbCore {
         check(ConnectionBackend.active == ConnectionBackend.ADB &&
             !ConnectionBackend.needsInitialChoice(context)) {
             "ADB is not the confirmed active connection backend"
         }
-        return active ?: synchronized(this) {
-            active ?: create(context.applicationContext).also {
-                active = it
+        return active.value ?: synchronized(this) {
+            active.value ?: create(context.applicationContext).also {
+                active.value = it
                 AdbCoreRegistry.install(it)
             }
         }
     }
 
-    fun current(): AdbCore? = active
+    fun current(): AdbCore? = active.value
 
     suspend fun shutdown() {
-        val old = synchronized(this) { active.also { active = null } }
+        val old = synchronized(this) { active.value.also { active.value = null } }
+        ConnectionResilience.clearPairingObservation()
         old?.let { AdbCoreRegistry.uninstall(it); it.quit() }
     }
 

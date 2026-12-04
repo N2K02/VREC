@@ -97,7 +97,10 @@ class AdbRecoveryExtensionsTest {
         assertTrue(service.contains("AdbPairingCodePolicy.pairingPort(labels)"))
         assertTrue(service.contains("LocalWirelessAdb.pair(applicationContext, code, pairingPort)"))
         assertTrue(wireless.contains("adb.pair(port, code)"))
-        assertTrue(ui.contains("AdbHomeSetupPage("))
+        assertTrue(ui.contains("VrecAccessibilityService.isEnabled(context)"))
+        assertTrue(ui.contains("onClick = { LocalWirelessAdb.openSettings(context) }"))
+        assertTrue(ui.contains("Pair device with pairing code"))
+        assertFalse(ui.contains("AdbPageLifecycle("))
         assertFalse(ui.contains("OutlinedTextField"))
         assertFalse(wireless.contains("RemoteInput"))
     }

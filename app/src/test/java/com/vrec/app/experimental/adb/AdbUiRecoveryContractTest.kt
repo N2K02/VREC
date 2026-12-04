@@ -12,7 +12,7 @@ class AdbUiRecoveryContractTest {
 
     @Test fun navigatingHomeDoesNotLaunchSetupOrWirelessDiscovery() {
         val home = source("app/src/main/java/com/vrec/app/MainActivity.kt")
-            .substringAfter("private fun HomeScreen()")
+            .substringAfter("private fun HomeScreen(")
             .substringBefore("private fun RecordingMasterCard(")
         val card = source("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
         assertFalse(home.contains("AdbPrivilegedApiHelper.checkHealth(context)"))
@@ -42,7 +42,11 @@ class AdbUiRecoveryContractTest {
         val wireless = source("app/src/main/java/com/vrec/app/experimental/adb/LocalWirelessAdb.kt")
         assertTrue(choices.contains("getBoolean(TCP_MODE, true)"))
         assertTrue(adapter.contains("AdbOption.TCP_5555 -> AdbUserChoices.tcpMode(app)"))
-        assertTrue(ui.contains("AdbHomeSetupPage("))
+        val settings = source("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt")
+        assertTrue(settings.contains("""Option(AdbOption.TCP_5555, "Keep ADB without Wi-Fi (TCP/5555)","""))
+        assertTrue(settings.contains("TCP/5555 may be reachable from your network"))
+        assertTrue(settings.contains("SharedAdbHostAdapter.core(context).setOption(option, enabled)"))
+        assertFalse(ui.contains("AdbPageLifecycle("))
         assertTrue(wireless.contains("CallMonitor.hasLiveCall()"))
         assertFalse(ui.contains("Enter pairing code"))
     }

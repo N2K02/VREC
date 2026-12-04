@@ -26,9 +26,8 @@ class RecordingLibrarySafetyContractTest {
         assertTrue(source("recording/RecordingCleanupWorker.kt").contains("RecordingStore.purgeTrash("))
     }
 
-    @Test fun guidedRecordingAndDestructiveConfirmationUseExactTargets() {
+    @Test fun destructiveConfirmationUsesOnlyTheExactTargets() {
         val library = source("ui/RecordingsList.kt")
-        assertTrue(library.contains("it.file.absolutePath == initialRecordingPath"))
         val confirm = library.substringAfter("trashRequest?.let { request ->")
             .substringBefore("private fun RecentlyDeletedRecordings(")
         assertTrue(confirm.contains("val targets = request.targets"))

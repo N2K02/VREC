@@ -17,8 +17,14 @@ class AdbStartupCancellationRegressionTest {
 
     @Test fun activityRecreationCannotReverseExplicitAdbStop() {
         val activity = source("app/src/main/java/com/vrec/app/MainActivity.kt")
-        assertTrue(activity.contains("if (savedInstanceState == null) {"))
-        assertTrue(activity.contains("AdbUserChoices.setManuallyStopped(applicationContext, false)"))
+        val creation = activity.substringAfter("override fun onCreate(").substringBefore("private fun resumeRecorderSession(")
+        assertTrue(creation.contains("if (!shutdownBusy.value && !backendRelaunch.pending)"))
+        assertTrue(creation.contains("resumeRecorderSession(savedInstanceState == null)"))
+        val resume = activity.substringAfter("private fun resumeRecorderSession(")
+            .substringBefore("internal fun requestAdbNetworkAccess(")
+        assertTrue(resume.indexOf("if (freshOpen)") in
+            1 until resume.indexOf("AdbUserChoices.setManuallyStopped(applicationContext, false)"))
+        assertFalse(creation.contains("setManuallyStopped"))
     }
 
     @Test fun homeAndPermissionCardShareAppOwnedStart() {
