@@ -26,3 +26,16 @@ The same APK supports **ADB** and **Shizuku**. These are two ways of authorizing
 - VREC keeps the helper's copy until it has verified the complete transfer and saved usable audio plus its metadata. If a helper from an older VREC build is still running, wait for any active call to finish and use **Start recording helper** to repair the connection if prompted. Don't clear app data to retry an import.
 - **Watch health** only checks call-log entries after the latest recorder callback and reports earlier coverage as unknown. A healthy watcher is not proof that every past call was captured.
 - On a test device, interrupt an import and check that the original remains recoverable, then reconnect and verify the complete audio. During playback, disconnect wired or Bluetooth headphones: VREC should pause instead of playing through the speaker, and require Play to resume.
+
+For WhatsApp and WhatsApp Business, VREC skips saving an outgoing ringback
+segment only when Android Telecom and the recorder confirm that exact call
+was canceled before answer. Answered calls keep their existing behavior.
+If Telecom is unavailable, the call signal is ambiguous, or recording
+association cannot be confirmed, VREC keeps the audio. Existing library
+entries are unchanged.
+
+- With Advanced call detection available, cancel an outgoing WhatsApp call
+  before anyone answers and verify no new recording is published **when
+  Android reports explicit cancellation**. Then verify an answered call
+  still saves with Outgoing direction, even if its title is “WhatsApp call”.
+  Repeat without Telecom observation and confirm VREC preserves uncertain audio.

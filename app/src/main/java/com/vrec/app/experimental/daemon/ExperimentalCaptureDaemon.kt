@@ -1,6 +1,9 @@
 package com.vrec.app.experimental.daemon
 
 import android.content.Context
+import android.os.SystemClock
+import com.vrec.app.calls.WhatsAppUnansweredCapture
+import com.vrec.app.calls.whatsappUnansweredCapture
 import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
@@ -714,6 +717,14 @@ object ExperimentalCaptureDaemon {
                         continue
                     }
                     check(!dest.exists()) { "Cannot overwrite an unverified local recording" }
+                    if (!preferred.exists() && WhatsAppUnansweredCapture.isWhatsApp(identity.appPackage) &&
+                        shouldSkipUnansweredWhatsApp(name)) {
+                        delete(context, name)
+                        whatsappUnansweredCapture.forgetFile(name)
+                        if (caller != null) journal.consumeMatch(context, caller)
+                        com.vrec.app.Log.i("Skipped an outgoing WhatsApp call confirmed canceled before answer")
+                        continue
+                    }
                     val temp = File.createTempFile(".shell-import-", ".tmp", dest.parentFile)
                     stage = temp
                     var packets = 0L
@@ -856,6 +867,21 @@ object ExperimentalCaptureDaemon {
         } finally {
             extractor.release()
         }
+    }
+
+    private suspend fun shouldSkipUnansweredWhatsApp(name: String): Boolean {
+        // FINISHED can arrive just before Telecom's terminal callback.
+        repeat(10) {
+            when (whatsappUnansweredCapture.importDecision(name, SystemClock.elapsedRealtime())) {
+                WhatsAppUnansweredCapture.Import.KEEP -> return false
+                WhatsAppUnansweredCapture.Import.DISCARD -> return true
+                WhatsAppUnansweredCapture.Import.WAIT_FOR_TERMINAL -> delay(150L)
+            }
+        }
+        // Do not keep a detached segment waiting, and never infer an answer
+        // or a cancellation from a missing observer event.
+        whatsappUnansweredCapture.forgetFile(name)
+        return false
     }
 
     private fun delete(context: Context, name: String) {
