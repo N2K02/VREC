@@ -16,4 +16,14 @@ class MissedCallWatchAuditTest {
     @Test fun noBaselineMeansInconclusiveNotFailure() {
         assertFalse(MissedCallWatchAudit.missedSince(0, 0, listOf(4000)))
     }
+    @Test fun laterObservedCallDoesNotClaimEarlierGapWasCovered() {
+        assertTrue(MissedCallWatchAudit.missedSince(10_000, 0, listOf(20_000)))
+        val sampled = MissedCallWatchAudit.missedSince(10_000, 42_000, listOf(20_000, 40_000))
+        assertFalse(sampled)
+        assertTrue(MissedCallWatchAudit.coverageDescription(sampled).contains("earlier coverage is unknown"))
+    }
+
+    @Test fun unavailableOrTruncatedHistoryIsNotReportedAsCovered() {
+        assertEquals("Call log coverage not checked", MissedCallWatchAudit.coverageDescription(null))
+    }
 }

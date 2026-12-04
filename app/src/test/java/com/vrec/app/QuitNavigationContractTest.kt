@@ -19,13 +19,15 @@ class QuitNavigationContractTest {
         assertTrue("Missing finishAndRemoveTask()", src.contains("finishAndRemoveTask()"))
         val oldBackendStopped = src.indexOf("AdbLifecycle.quit(app)")
         val switch = src.indexOf("!VrecQuitSafety.finishBackendSwitch(")
-        val relaunch = src.indexOf("app.startActivity(Intent(app, MainActivity::class.java)", switch)
+        val relaunch = src.indexOf("backendRelaunch.request()", switch)
         assertTrue("Only a switch after transport shutdown may restore and relaunch",
             oldBackendStopped >= 0 && switch > oldBackendStopped && relaunch > switch)
         assertTrue("Selecting a different backend enters the same safe shutdown as Quit",
             src.contains("onBackendChoice = { activity?.requestSafeShutdown(it) }") &&
                 src.contains("onClick = { activity?.requestSafeShutdown() }"))
         assertTrue(src.contains("Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK"))
+        assertTrue(src.contains("backendRelaunch.dispatch(resumedActivity?.get() === this"))
+        assertTrue(src.contains("if (dispatchBackendRelaunch()) return"))
         assertFalse(src.contains("pendingBackend"))
 
         assertTrue(

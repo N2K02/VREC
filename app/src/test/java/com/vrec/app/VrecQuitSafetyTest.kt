@@ -47,6 +47,7 @@ class VrecQuitSafetyTest {
                 ))
                 assertEquals(
                     when {
+                        !activated && wasEnabled -> listOf("activate", "restore")
                         !activated -> listOf("activate")
                         wasEnabled -> listOf("activate", "restore", "relaunch")
                         else -> listOf("activate", "relaunch")
@@ -55,6 +56,32 @@ class VrecQuitSafetyTest {
                 )
             }
         }
+    }
+
+    @Test fun backendRelaunchWaitsForForegroundAndOnlyRunsOnce() {
+        val gate = VrecQuitSafety.ForegroundRelaunch()
+        var launches = 0
+        assertFalse(gate.dispatch(true) { launches++ })
+        gate.request()
+        assertFalse(gate.dispatch(false) { launches++ })
+        assertTrue(gate.pending)
+        assertEquals(0, launches)
+        assertTrue(gate.dispatch(true) { launches++ })
+        assertFalse(gate.dispatch(true) { launches++ })
+        assertEquals(1, launches)
+    }
+
+    @Test fun failedRelaunchCanBeRetriedOnNextForeground() {
+        val gate = VrecQuitSafety.ForegroundRelaunch()
+        gate.request()
+        try {
+            gate.dispatch(true) { error("launch blocked") }
+            error("Expected launch to fail")
+        } catch (failure: IllegalStateException) {
+            assertEquals("launch blocked", failure.message)
+        }
+        assertTrue(gate.pending)
+        assertTrue(gate.dispatch(true) {})
     }
 
     @Test fun failureDoesNotDisconnectOrProceedToLaterStages() = runBlocking {

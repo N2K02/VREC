@@ -18,12 +18,12 @@ internal fun ConnectionResilienceCard(adb: AdbCore?, resumeTick: Int, enabled: B
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val connected = adb?.let { it.state.collectAsState().value.connected } == true
-    var keep by remember { mutableStateOf<Boolean?>(null) }
+    val observed by ConnectionResilience.pairingStatus.collectAsState()
+    val keep = observed.takeIf { connected }
     var shield by remember { mutableStateOf(ConnectionResilience.shield(app)) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    LaunchedEffect(adb, connected, resumeTick) {
-        keep = adb?.let { ConnectionResilience.readPairing(app, it) }
+    LaunchedEffect(resumeTick) {
         shield = ConnectionResilience.shield(app)
     }
     Card(
@@ -41,7 +41,7 @@ internal fun ConnectionResilienceCard(adb: AdbCore?, resumeTick: Int, enabled: B
                 scope.launch {
                     try {
                         val result = ConnectionResilience.setPairing(app, live, checked)
-                        keep = adb?.let { ConnectionResilience.readPairing(app, it) }
+                        ConnectionResilience.refreshPairing(app, live)
                         message = when (result) {
                             PairingTimeout.Outcome.KEPT, PairingTimeout.Outcome.ALREADY_OFF -> "Pairing will not expire."
                             PairingTimeout.Outcome.GIVEN_BACK -> "Android's pairing expiry restored."
@@ -64,6 +64,16 @@ internal fun ConnectionResilienceCard(adb: AdbCore?, resumeTick: Int, enabled: B
                         } else "Could not verify USB debugging. Retry with ADB connected."
                     } finally { busy = false }
                 }
+            }
+            if (connected && adb != null) {
+                TextButton(enabled = enabled && !busy, onClick = {
+                    busy = true
+                    scope.launch {
+                        try {
+                            ConnectionResilience.refreshPairing(app, adb)
+                        } finally { busy = false }
+                    }
+                }) { Text("Refresh pairing status") }
             }
             if (!connected) Text("Connect ADB to manage device-wide settings.", style = MaterialTheme.typography.bodySmall)
             if (connected && keep == true && message.isEmpty())

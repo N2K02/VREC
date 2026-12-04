@@ -2,8 +2,8 @@
 
 The same APK supports **ADB** and **Shizuku**. These are two ways of authorizing the same VREC recorder, not two recorders. Existing settings and audio stay on the device. ADB remains the default; VREC does not switch or fall back automatically.
 
-1. On first launch of the unified APK (including upgrades from a legacy build), choose **ADB** (preselected) or **Shizuku**, then tap **Continue** before granting access. To change it later, open **Settings → ADB connection → Connection backend**.
-2. To change the backend, finish any active call and select the other method in **Settings → Connection**. VREC checks that the recorder can stop safely, saves any completed recordings, and reopens into Connection automatically. If shutdown cannot be confirmed, the current choice stays active. Switching keeps your previous recording on/off preference; a normal Quit still stops recording.
+1. On first launch of the unified APK (including upgrades from a legacy build), choose **ADB** (preselected) or **Shizuku**, then tap **Continue** before granting access. To change it later, open **Settings → Connection**.
+2. To change the backend, finish any active call and select the other method in **Settings → Connection**. VREC checks that the recorder can stop safely, saves any completed recordings, and reopens into Connection automatically. If shutdown cannot be confirmed, the current choice stays active. Switching keeps your previous recording on/off preference; a normal Quit still stops recording. If you leave VREC during the switch, it reopens Connection when you return.
 3. For ADB, allow Android's local-network access if prompted and complete Wireless debugging pairing or USB authorization. The helper starts once VREC verifies a live shell with UID 2000, not from the network permission alone. For Shizuku, start a compatible server, grant VREC access, and the recording helper starts automatically. Use **Start recording helper** in connection settings to retry if setup fails. Enable recording if desired.
 
 ## Before shipping to stable
@@ -20,3 +20,9 @@ The same APK supports **ADB** and **Shizuku**. These are two ways of authorizing
 - On either backend, enable recording, make one short, consensual cellular call, and check the new audio in Recordings. Also verify recording stays disabled when it was off before the switch.
 - In Recordings, select an item, then change the search or filter. Delete selected must act only on the visible, explicitly confirmed items. Verify Cancel does nothing, and Recently Deleted can restore the exact item with its metadata.
 - Save an encrypted backup to a local folder from **Settings → Backup & restore**. Restore into a test library; verify audio, notes and bookmarks and that existing files are not replaced. Try the wrong passphrase and a damaged file; neither should import recordings. Keep the passphrase separately; VREC cannot recover it.
+
+## Recording import and private playback
+
+- VREC keeps the helper's copy until it has verified the complete transfer and saved usable audio plus its metadata. If a helper from an older VREC build is still running, wait for any active call to finish and use **Start recording helper** to repair the connection if prompted. Don't clear app data to retry an import.
+- **Watch health** only checks call-log entries after the latest recorder callback and reports earlier coverage as unknown. A healthy watcher is not proof that every past call was captured.
+- On a test device, interrupt an import and check that the original remains recoverable, then reconnect and verify the complete audio. During playback, disconnect wired or Bluetooth headphones: VREC should pause instead of playing through the speaker, and require Play to resume.

@@ -25,6 +25,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import java.lang.ref.WeakReference
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
@@ -118,6 +119,8 @@ class MainActivity : ComponentActivity() {
         private val shutdownScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         private val shutdownBusy = MutableStateFlow(false)
         internal val shuttingDown = shutdownBusy.asStateFlow()
+        private val backendRelaunch = VrecQuitSafety.ForegroundRelaunch()
+        private var resumedActivity: WeakReference<MainActivity>? = null
     }
 
     private var openAdbSetup by mutableStateOf(false)
@@ -130,7 +133,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         openAdbSetup = intent?.action == ACTION_OPEN_ADB_SETUP
         // Do not restart the old backend if the Activity is recreated mid-switch.
-        if (!shutdownBusy.value) {
+        if (!shutdownBusy.value && !backendRelaunch.pending) {
             resumeRecorderSession(savedInstanceState == null)
         }
         setContent {
@@ -184,14 +187,34 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        resumedActivity = WeakReference(this)
+        if (dispatchBackendRelaunch()) return
         LiveUpdater.onResume(this)
-        if (!shutdownBusy.value) ShizukuPermissionSetup.resumeAuthorizedSetup(this)
+        if (!shutdownBusy.value && !backendRelaunch.pending) ShizukuPermissionSetup.resumeAuthorizedSetup(this)
         // AdbLifecycle owns recovery; do not launch a competing 30-second loop.
+    }
+
+    override fun onPause() {
+        if (resumedActivity?.get() === this) resumedActivity = null
+        super.onPause()
+    }
+
+    /** Never request a new task from the background or from an old rotated Activity. */
+    private fun dispatchBackendRelaunch(): Boolean = try {
+        backendRelaunch.dispatch(resumedActivity?.get() === this && !isFinishing && !isDestroyed) {
+            startActivity(Intent(this, MainActivity::class.java)
+                .setAction(ACTION_OPEN_ADB_SETUP)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+        }
+    } catch (error: Exception) {
+        Log.w("Could not reopen VREC after the backend switch", error)
+        RecordingFailureNotice.warn(this, "VREC saved the new connection. Reopen the app to apply it.")
+        false
     }
 
     /** Both actions share the same fail-closed capture and import shutdown. */
     internal fun requestSafeShutdown(nextBackend: ConnectionBackend? = null) {
-        if (nextBackend == ConnectionBackend.active ||
+        if (nextBackend == ConnectionBackend.active || backendRelaunch.pending ||
             !shutdownBusy.compareAndSet(false, true)) return
         val app = applicationContext
         val activeCallMessage = if (nextBackend == null)
@@ -256,16 +279,15 @@ class MainActivity : ComponentActivity() {
                 RecordingFailureNotice.dismiss(app)
                 com.vrec.app.experimental.adb.AdbLifecycle.quit(app)
                 if (nextBackend == null) {
-                    finishAndRemoveTask()
+                    (resumedActivity?.get() ?: this@MainActivity).finishAndRemoveTask()
                 } else if (!VrecQuitSafety.finishBackendSwitch(
                         recordingWasEnabled = recordingWasEnabled,
                         activateBackend = { ConnectionBackend.activateAfterQuit(app, nextBackend) },
                         restoreRecordingPreference = { Prefs.setRecordingEnabled(app, true) },
                         relaunch = {
-                            Log.i("Recorder backend changed to ${nextBackend.title}; reopening VREC")
-                            app.startActivity(Intent(app, MainActivity::class.java)
-                                .setAction(ACTION_OPEN_ADB_SETUP)
-                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK))
+                            Log.i("Recorder backend changed to ${nextBackend.title}")
+                            backendRelaunch.request()
+                            resumedActivity?.get()?.dispatchBackendRelaunch()
                         },
                     )) {
                     RecordingFailureNotice.warn(app, "Could not save the connection choice. Reopen VREC to retry.")

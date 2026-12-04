@@ -40,6 +40,7 @@ internal object SharedAdbHostAdapter {
 
     suspend fun shutdown() {
         val old = synchronized(this) { active.value.also { active.value = null } }
+        ConnectionResilience.clearPairingObservation()
         old?.let { AdbCoreRegistry.uninstall(it); it.quit() }
     }
 

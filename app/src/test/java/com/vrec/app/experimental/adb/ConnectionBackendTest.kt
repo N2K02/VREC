@@ -71,7 +71,7 @@ class ConnectionBackendTest {
         assertTrue(quit.indexOf("AdbLifecycle.quit(app)") in 1 until quit.indexOf("ConnectionBackend.activateAfterQuit"))
         assertTrue(quit.indexOf("ExperimentalCaptureDaemon.pending(app).isEmpty()") in
             1 until quit.indexOf("ExperimentalCaptureDaemon.quit(app)"))
-        assertTrue(quit.indexOf("ConnectionBackend.activateAfterQuit") in 1 until quit.indexOf("app.startActivity"))
+        assertTrue(quit.indexOf("ConnectionBackend.activateAfterQuit") in 1 until quit.indexOf("backendRelaunch.request()"))
         val transport = source("experimental/adb/AdbTransport.kt").substringAfter("suspend fun exec")
             .substringBefore("suspend fun switchToTcpip")
         assertTrue(transport.contains("ConnectionBackend.ADB -> existing().execVerified"))

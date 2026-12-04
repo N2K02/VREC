@@ -7,11 +7,12 @@ import android.util.Log
 import androidx.work.*
 import dev.n2k02.adb.core.AdbCore
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Duration
 
-/** Native ADB resilience. Device-wide timeout is read live, not cached per app.
+/** Native ADB resilience. Device-wide timeout is observed on shell verification or explicit refresh.
  * USB shield is explicitly opted in; no external Shizuku server is started here. */
 internal object ConnectionResilience {
     private const val TAG = "AdbResilience"
@@ -21,6 +22,16 @@ internal object ConnectionResilience {
     private const val USB = "adb_enabled"
     private val mutex = Mutex()
     private fun prefs(app: Context) = app.getSharedPreferences(PREF, Context.MODE_PRIVATE)
+    private val observedPairing = kotlinx.coroutines.flow.MutableStateFlow<Boolean?>(null)
+    val pairingStatus = observedPairing.asStateFlow()
+
+    fun clearPairingObservation() { observedPairing.value = null }
+
+    suspend fun refreshPairing(app: Context, adb: AdbCore) {
+        val verified = readPairing(app, adb)
+        if (SharedAdbHostAdapter.current() === adb && allowed(app)) observedPairing.value = verified
+    }
+
     fun shield(app: Context) = prefs(app).getBoolean(SHIELD, false)
     private fun allowed(app: Context): Boolean {
         
@@ -33,7 +44,7 @@ internal object ConnectionResilience {
         "null" -> false
         else -> clean?.toLongOrNull()?.takeIf { it > 0 }?.let { false }
     }
-    suspend fun readPairing(app: Context, adb: AdbCore): Boolean? =
+    private suspend fun readPairing(app: Context, adb: AdbCore): Boolean? =
         if (!allowed(app) || !adb.state.value.connected) null
         else safely { pairingKept(adb.execVerified("settings get global adb_allowed_connection_time", 5_000)) }
 
@@ -65,6 +76,7 @@ internal object ConnectionResilience {
     }
 
     suspend fun onVerifiedShell(app: Context, adb: AdbCore) {
+        refreshPairing(app, adb)
         mutex.withLock {
             if (allowed(app) && shield(app)) {
                 if (!enableUsb(adb)) Log.w(TAG, "USB debugging shield could not be verified")
