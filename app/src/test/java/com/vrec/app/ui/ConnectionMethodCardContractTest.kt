@@ -18,10 +18,11 @@ class ConnectionMethodCardContractTest {
         assertTrue(first.contains("mutableStateOf(ConnectionBackend.ADB)"))
         assertTrue(first.contains("onContinue(choice)"))
         assertFalse(first.contains("FilterChip"))
-        assertTrue(settings.contains("selected = pendingBackend ?: active"))
+        assertTrue(settings.contains("selected = active"))
         assertTrue(settings.contains("onSelect = onBackendChoice"))
         assertTrue(settings.contains("enabled = !methodLocked"))
-        assertTrue(settings.contains("tap Quit, then reopen VREC"))
+        assertTrue(settings.contains("Finishing recorder shutdown"))
+        assertFalse(settings.contains("tap Quit, then reopen VREC"))
     }
 
     @Test fun radioRowsAreExclusiveAccessibleAndThemeAware() {

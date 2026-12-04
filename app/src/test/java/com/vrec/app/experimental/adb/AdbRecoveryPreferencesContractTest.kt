@@ -80,11 +80,12 @@ class AdbRecoveryPreferencesContractTest {
         assertTrue(dashboard.contains("healthy && verified"))
     }
 
-    @Test fun switchesAreDelegatedToTheSharedAdbSettingsPage() {
+    @Test fun explicitTogglesDelegateToTheSharedAdbCore() {
         val settings = source("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt")
         val adapter = source("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt")
         assertTrue(settings.contains("if (section == SettingsDestination.CONNECTION)"))
-        assertTrue(settings.contains("dev.n2k02.adb.core.AdbConnectionSettingsPage("))
+        assertTrue(settings.contains("SharedAdbHostAdapter.core(context).setOption(option, enabled)"))
+        assertFalse(settings.contains("AdbConnectionSettingsPage("))
         assertFalse(settings.contains("dev.n2k02.adb.core.AdbDiagnosticsPage(shared)"))
         assertTrue(adapter.contains("AdbOption.WATCHDOG -> AdbLifecycle.configureWatchdog(app, enabled)"))
         assertTrue(adapter.contains("AdbOption.START_ON_BOOT -> {"))

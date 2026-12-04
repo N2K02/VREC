@@ -18,10 +18,15 @@ class QuitNavigationContractTest {
         assertTrue("Quit must preserve failure recovery", src.contains("Safe shutdown was not confirmed"))
         assertTrue("Missing finishAndRemoveTask()", src.contains("finishAndRemoveTask()"))
         val oldBackendStopped = src.indexOf("AdbLifecycle.quit(app)")
-        val switch = src.indexOf("selectedForNextOpen != null && !VrecQuitSafety.finishBackendSwitch(")
-        val activityFinish = src.indexOf("finishAndRemoveTask()", switch)
-        assertTrue("Only a switch after transport shutdown may restore the setting",
-            oldBackendStopped >= 0 && switch > oldBackendStopped && activityFinish > switch)
+        val switch = src.indexOf("!VrecQuitSafety.finishBackendSwitch(")
+        val relaunch = src.indexOf("app.startActivity(Intent(app, MainActivity::class.java)", switch)
+        assertTrue("Only a switch after transport shutdown may restore and relaunch",
+            oldBackendStopped >= 0 && switch > oldBackendStopped && relaunch > switch)
+        assertTrue("Selecting a different backend enters the same safe shutdown as Quit",
+            src.contains("onBackendChoice = { activity?.requestSafeShutdown(it) }") &&
+                src.contains("onClick = { activity?.requestSafeShutdown() }"))
+        assertTrue(src.contains("Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK"))
+        assertFalse(src.contains("pendingBackend"))
 
         assertTrue(
             "Quit must follow Settings in the bottom menu",

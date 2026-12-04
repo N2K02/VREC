@@ -14,16 +14,16 @@ import kotlinx.coroutines.launch
 
 /** Same card grouping as LocalAdb. Only the confirmed native ADB backend can change settings. */
 @Composable
-internal fun ConnectionResilienceCard(adb: AdbCore, resumeTick: Int, enabled: Boolean = true) {
+internal fun ConnectionResilienceCard(adb: AdbCore?, resumeTick: Int, enabled: Boolean = true) {
     val app = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    val state by adb.state.collectAsState()
+    val connected = adb?.let { it.state.collectAsState().value.connected } == true
     var keep by remember { mutableStateOf<Boolean?>(null) }
     var shield by remember { mutableStateOf(ConnectionResilience.shield(app)) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
-    LaunchedEffect(state.connected, resumeTick) {
-        keep = ConnectionResilience.readPairing(app, adb)
+    LaunchedEffect(adb, connected, resumeTick) {
+        keep = adb?.let { ConnectionResilience.readPairing(app, it) }
         shield = ConnectionResilience.shield(app)
     }
     Card(
@@ -35,12 +35,13 @@ internal fun ConnectionResilienceCard(adb: AdbCore, resumeTick: Int, enabled: Bo
             Text("Keep Shizuku running", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
             ResilienceToggle("Keep pairing past 7 days",
                 "Disable Android's ADB authorization timeout for all paired devices. Turning off restores the previous setting if recorded.",
-                keep == true, enabled && state.connected && keep != null && !busy) { checked ->
+                keep == true, enabled && connected && keep != null && !busy) { checked ->
+                val live = adb ?: return@ResilienceToggle
                 busy = true
                 scope.launch {
                     try {
-                        val result = ConnectionResilience.setPairing(app, adb, checked)
-                        keep = ConnectionResilience.readPairing(app, adb)
+                        val result = ConnectionResilience.setPairing(app, live, checked)
+                        keep = adb?.let { ConnectionResilience.readPairing(app, it) }
                         message = when (result) {
                             PairingTimeout.Outcome.KEPT, PairingTimeout.Outcome.ALREADY_OFF -> "Pairing will not expire."
                             PairingTimeout.Outcome.GIVEN_BACK -> "Android's pairing expiry restored."
@@ -52,7 +53,7 @@ internal fun ConnectionResilienceCard(adb: AdbCore, resumeTick: Int, enabled: Bo
             }
             ResilienceToggle("Survive Wi-Fi loss",
                 "Keeps USB debugging on without a cable, reducing adbd restarts. With the watchdog and secure settings permission, automatically restores USB debugging. This affects the whole device; disabling stops this app's shield, not USB debugging itself.",
-                shield, enabled && !busy && (state.connected || shield)) { checked ->
+                shield, enabled && !busy && (connected || shield)) { checked ->
                 busy = true
                 scope.launch {
                     try {
@@ -64,8 +65,8 @@ internal fun ConnectionResilienceCard(adb: AdbCore, resumeTick: Int, enabled: Bo
                     } finally { busy = false }
                 }
             }
-            if (!state.connected) Text("Connect ADB to manage device-wide settings.", style = MaterialTheme.typography.bodySmall)
-            if (state.connected && keep == true && message.isEmpty())
+            if (!connected) Text("Connect ADB to manage device-wide settings.", style = MaterialTheme.typography.bodySmall)
+            if (connected && keep == true && message.isEmpty())
                 Text("Pairing will not expire.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (message.isNotEmpty()) Text(message, style = MaterialTheme.typography.bodySmall,

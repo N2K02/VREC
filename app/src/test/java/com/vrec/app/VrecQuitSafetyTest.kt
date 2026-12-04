@@ -29,9 +29,10 @@ class VrecQuitSafetyTest {
         assertTrue(VrecQuitSafety.sequence(
             { steps += "disable"; true },
             { steps += "import"; true },
+            { steps += "confirm no pending"; true },
             { steps += "exit"; true },
         ))
-        assertEquals(listOf("disable", "import", "exit"), steps)
+        assertEquals(listOf("disable", "import", "confirm no pending", "exit"), steps)
     }
 
     @Test fun backendSwitchPreservesPriorRecordingSettingOnlyAfterActivation() {
@@ -42,9 +43,14 @@ class VrecQuitSafetyTest {
                     recordingWasEnabled = wasEnabled,
                     activateBackend = { steps += "activate"; activated },
                     restoreRecordingPreference = { steps += "restore" },
+                    relaunch = { steps += "relaunch" },
                 ))
                 assertEquals(
-                    if (wasEnabled && activated) listOf("activate", "restore") else listOf("activate"),
+                    when {
+                        !activated -> listOf("activate")
+                        wasEnabled -> listOf("activate", "restore", "relaunch")
+                        else -> listOf("activate", "relaunch")
+                    },
                     steps,
                 )
             }
@@ -52,15 +58,16 @@ class VrecQuitSafetyTest {
     }
 
     @Test fun failureDoesNotDisconnectOrProceedToLaterStages() = runBlocking {
-        for (failedStage in listOf("disable", "import", "exit")) {
+        for (failedStage in listOf("disable", "import", "confirm no pending", "exit")) {
             val steps = mutableListOf<String>()
             assertFalse(VrecQuitSafety.sequence(
                 { steps += "disable"; failedStage != "disable" },
                 { steps += "import"; failedStage != "import" },
+                { steps += "confirm no pending"; failedStage != "confirm no pending" },
                 { steps += "exit"; failedStage != "exit" },
             ))
-            val expected = listOf("disable", "import", "exit").take(
-                listOf("disable", "import", "exit").indexOf(failedStage) + 1)
+            val expected = listOf("disable", "import", "confirm no pending", "exit").take(
+                listOf("disable", "import", "confirm no pending", "exit").indexOf(failedStage) + 1)
             assertEquals(expected, steps)
         }
     }

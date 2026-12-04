@@ -16,9 +16,11 @@ internal object VrecQuitSafety {
         recordingWasEnabled: Boolean,
         activateBackend: () -> Boolean,
         restoreRecordingPreference: () -> Unit,
+        relaunch: () -> Unit,
     ): Boolean {
         if (!activateBackend()) return false
         if (recordingWasEnabled) restoreRecordingPreference()
+        relaunch()
         return true
     }
 
@@ -26,6 +28,7 @@ internal object VrecQuitSafety {
     suspend fun sequence(
         stopCapture: suspend () -> Boolean,
         importCompleted: suspend () -> Boolean,
+        noPendingRecordings: suspend () -> Boolean,
         quitHelper: suspend () -> Boolean,
-    ): Boolean = stopCapture() && importCompleted() && quitHelper()
+    ): Boolean = stopCapture() && importCompleted() && noPendingRecordings() && quitHelper()
 }

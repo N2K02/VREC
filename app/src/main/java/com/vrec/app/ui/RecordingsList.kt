@@ -121,7 +121,7 @@ private data class TrashRequest(val kind: TrashRequestKind, val targets: List<Re
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun RecordingsList(initialRecordingPath: String? = null) {
+fun RecordingsList() {
     val context = LocalContext.current
     val tick = rememberOnResumeTick()
     val scope = rememberCoroutineScope()
@@ -252,19 +252,6 @@ fun RecordingsList(initialRecordingPath: String? = null) {
     var currentRecording by remember { mutableStateOf<Recording?>(null) }
     var trashRequest by remember { mutableStateOf<TrashRequest?>(null) }
     var overflowOpen by remember { mutableStateOf(false) }
-    var consumedInitialPath by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(initialRecordingPath, loadedRecordings) {
-        if (initialRecordingPath == null) {
-            consumedInitialPath = null
-        } else if (initialRecordingPath != consumedInitialPath) {
-            // Never substitute a newer or unrelated recording for the guided test candidate.
-            recordings.firstOrNull { it.file.absolutePath == initialRecordingPath }?.let {
-                currentRecording = it
-                consumedInitialPath = initialRecordingPath
-                showTrash = false
-            }
-        }
-    }
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(RecordingFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(RecordingSort.NEWEST) }
