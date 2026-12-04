@@ -722,7 +722,7 @@ object ExperimentalCaptureDaemon {
                         delete(context, name)
                         whatsappUnansweredCapture.forgetFile(name)
                         if (caller != null) journal.consumeMatch(context, caller)
-                        Log.i("Skipped an outgoing WhatsApp call confirmed canceled before answer")
+                        com.vrec.app.Log.i("Skipped an outgoing WhatsApp call confirmed canceled before answer")
                         continue
                     }
                     val temp = File.createTempFile(".shell-import-", ".tmp", dest.parentFile)
