@@ -89,16 +89,16 @@ dependencies {
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.87")
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.87")
-    implementation("org.conscrypt:conscrypt-android:2.9.0")
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
     testImplementation("junit:junit:4.13.2")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.15")
-        implementation("dev.n2k02:updater:0.1.39")
-    implementation("dev.n2k02:adb-core:0.1.8")
+    implementation("dev.n2k02:theme:0.1.18")
+        implementation("dev.n2k02:updater:0.1.45")
+    implementation("dev.n2k02:adb-core:0.1.10")
 }
 
 
