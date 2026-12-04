@@ -55,6 +55,7 @@ object CallMonitor {
         var nameSource: String = "unknown",
         var accountId: String? = null,
         var connectedAt: Long? = null,
+        var shellObservedAt: Long? = null,
         var mediaType: String? = null,
         var active: Boolean = false,
     ) {
@@ -187,6 +188,13 @@ object CallMonitor {
                 session.name = contact
                 session.nameSource = "contacts"
             }
+        }
+        if (voip && WhatsAppUnansweredCapture.isWhatsApp(packageName) &&
+            flow == CallDirection.OUTGOING && session.shellObservedAt == null &&
+            (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING)) {
+            // Ringback capture may start before answer. Keep the early journal
+            // key when ACTIVE arrives so one call never looks like two candidates.
+            session.shellObservedAt = System.currentTimeMillis()
         }
         val wasActive = session.active
         // HOLD is not proof that a newly observed outgoing call was answered.
@@ -649,7 +657,7 @@ object CallMonitor {
     }
 
     private fun rememberShellIdentity(context: Context, session: Session) {
-        val started = session.connectedAt ?: return
+        val started = session.shellObservedAt ?: session.connectedAt ?: return
         val kind = if (session.isVoip) CallDirection.VOIP else session.direction
         if (kind == CallDirection.UNKNOWN) return
         ShellCallMetadataJournal.remember(context.applicationContext,
