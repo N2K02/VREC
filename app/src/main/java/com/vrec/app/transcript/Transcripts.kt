@@ -90,6 +90,8 @@ object Transcripts {
     /** Fill in what is missing and pick up work a restart left behind. Safe to call often. */
     fun refresh(context: Context) {
         if (!isOn(context)) return
+        // Quit also ends a download; opening VREC again picks it up where it stopped.
+        if (!TranscriptModelStore.ready(context)) { TranscriptModelWorker.start(context); return }
         if (automatic(context)) {
             val waiting = TranscriptQueue.names(context).toSet()
             RecordingStore.list(context).map { it.file }
@@ -134,6 +136,12 @@ object Transcripts {
                 if (turn == TranscriptTurn.NOW) setOverrideDeadline(0L)
             }
         }.build()
+
+    /** Quit: nothing runs any more. What is waiting stays saved and goes on once VREC is opened. */
+    fun rest(context: Context) {
+        TranscriptModelWorker.cancel(context)
+        TranscriptTurn.entries.forEach { jobs(context).cancel(it.jobId) }
+    }
 
     private fun stopWork(context: Context) {
         TranscriptTurn.entries.forEach { jobs(context).cancel(it.jobId) }

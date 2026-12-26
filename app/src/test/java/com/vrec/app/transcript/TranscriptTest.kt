@@ -224,6 +224,8 @@ class TranscriptTest {
         val service = read("AndroidManifest.xml").substringAfter(".transcript.TranscriptService").substringBefore("/>")
         assertTrue(service.contains("android:process=\":transcribe\"") && service.contains("android:exported=\"false\""))
         assertTrue(read("java/com/vrec/app/VrecApp.kt").contains("if (inTranscriptProcess()) return"))
+        // Quit leaves nothing running.
+        assertTrue(read("java/com/vrec/app/MainActivity.kt").contains("Transcripts.rest(app)"))
         // The model download is the only code here that opens a connection, and it only reads.
         val sources = listOf(File("app/src/main/java/com/vrec/app/transcript"), File("src/main/java/com/vrec/app/transcript"))
             .first { it.isDirectory }.listFiles()!!.filter { it.name != "TranscriptModelStore.kt" }

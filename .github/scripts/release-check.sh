@@ -14,7 +14,7 @@ fail() {
   echo "::error title=Release check::$1"
   ui show || true
   adb logcat -d -b crash | tail -60 || true
-  adb logcat -d | grep -E "VREC|VRecCapture|AndroidRuntime|sherpa|JobScheduler.*vrec" | tail -120 || true
+  adb logcat -d | grep -E "VREC|VRecCapture|E AndroidRuntime|sherpa|com.vrec.app/.*TranscriptService" | tail -120 || true
   adb shell "tail -40 /data/local/tmp/vrec-capture.out" || true
   exit 1
 }
@@ -66,12 +66,18 @@ put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="
 put_prefs vrec_connection '<string name="connection_backend">ADB</string>'
 adb push app/src/main/assets/vrec-capture.jar /data/local/tmp/vrec-capture.jar >/dev/null
 adb shell "chown shell:shell /data/local/tmp/vrec-capture.jar; chmod 600 /data/local/tmp/vrec-capture.jar"
-adb unroot >/dev/null; sleep 3; adb wait-for-device
-[ "$(adb shell id -u | tr -d '\r')" = 2000 ] || fail "Not Android's shell user"
-adb shell "VREC_TOKEN=$TOKEN VREC_MODE=2 VREC_WAIT_OUTGOING=0 VREC_TRACK=0 VREC_VOIP='' VREC_ANSWER='' CLASSPATH=/data/local/tmp/vrec-capture.jar setsid nohup app_process / com.vrec.app.shell.Main 28473 </dev/null >/data/local/tmp/vrec-capture.out 2>&1 &"
+# As user 2000 without restarting adbd: that would end everything it started, the helper included.
+cat > "$WORK/start-helper.sh" <<EOF
+[ "\$(id -u)" = 2000 ] || exit 1
+export VREC_TOKEN=$TOKEN VREC_MODE=2 VREC_WAIT_OUTGOING=0 VREC_TRACK=0 VREC_VOIP= VREC_ANSWER=
+export CLASSPATH=/data/local/tmp/vrec-capture.jar
+setsid nohup app_process / com.vrec.app.shell.Main 28473 </dev/null >/data/local/tmp/vrec-capture.out 2>&1 &
+EOF
+adb push "$WORK/start-helper.sh" /data/local/tmp/start-helper.sh >/dev/null
+adb shell "chown shell:shell /data/local/tmp/start-helper.sh; su 2000 sh /data/local/tmp/start-helper.sh"
 sleep 4
-adb shell "ps -A -o USER,ARGS | grep -v grep | grep -q com.vrec.app.shell.Main" || fail "The helper did not start"
-root
+helper_runs() { adb shell "ps -A -o USER,ARGS" | grep "com.vrec.app.shell.Main" | grep -q "^shell"; }
+helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
 
 # --- A call that was already running when VREC's process was replaced ----------
@@ -82,6 +88,7 @@ adb shell dumpsys telephony.registry | grep -q "mCallState=2" || fail "The emula
 adb shell "kill -9 \$(pidof $PKG)"; sleep 2
 open_app; alive "Reopened in the middle of a call"
 logged "Recovered a SIM call that was already in progress" 20 || fail "The running call was not found again"
+helper_runs || fail "The helper is gone"
 ui wait "Record manually" 40 || fail "Record is not offered during the running call"
 ui tap "Record" 10 || fail "Record could not be tapped"
 logged "Authenticated shell confirmed manual recording segment" 25 || fail "The helper did not confirm a recording"
@@ -170,6 +177,6 @@ transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
 python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
 MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/{print $3; exit}')
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"
-adb shell "ps -A -o USER,ARGS | grep -v grep | grep -q com.vrec.app.shell.Main" || fail "The recording helper did not survive"
+helper_runs || fail "The recording helper did not survive"
 alive "At the end"
 echo "The release build recorded a recovered call and wrote its transcripts offline."

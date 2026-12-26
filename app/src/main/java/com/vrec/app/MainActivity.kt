@@ -276,6 +276,7 @@ class MainActivity : ComponentActivity() {
                 com.vrec.app.recording.RecordingPlaybackService.send(
                     app, com.vrec.app.recording.RecordingPlaybackService.ACTION_STOP)
                 com.vrec.app.recording.RecordingCleanupWorker.cancel(app)
+                com.vrec.app.transcript.Transcripts.rest(app)
                 LiveUpdater.controller.cancel()
                 RecordingFailureNotice.dismiss(app)
                 com.vrec.app.experimental.adb.AdbLifecycle.quit(app)
