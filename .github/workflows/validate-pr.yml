@@ -71,3 +71,29 @@ jobs:
           if [ -n "$report" ]; then
             grep -E -A 3 ': Error:' "$report" || true
           fi
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Enable hardware acceleration
+        run: |
+          sudo chmod 666 /dev/kvm
+          command -v ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+      - name: Record and transcribe calls with the minified release build
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          ram-size: 6144M
+          disk-size: 8G
+          script: bash .github/scripts/release-check.sh

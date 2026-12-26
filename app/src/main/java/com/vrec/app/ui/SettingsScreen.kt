@@ -89,6 +89,7 @@ internal enum class SettingsDestination(val title: String, val subtitle: String,
     FLOATING_CONTROLS("Floating controls", "Small recording overlay", Icons.Rounded.Notifications),
     VOIP("VoIP", "Internet call recording", Icons.Rounded.Call),
     CONNECTION("Connection", "Choose ADB or Shizuku and manage access", Icons.Rounded.SettingsInputAntenna),
+    TRANSCRIPTS("Transcripts", "Read and search what was said, made on this phone", Icons.Rounded.Article),
     BACKUP("Backup & restore", "Save or restore an encrypted copy of your recordings", Icons.Rounded.Save),
     UPDATES("About & updates", "Version and update checks", Icons.Rounded.SystemUpdate),
 }
@@ -135,7 +136,7 @@ internal fun SettingsScreen(
         if (section == null) {
             listOf(
                 SettingsDestination.RECORDING, SettingsDestination.FLOATING_CONTROLS,
-                SettingsDestination.VOIP, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
+                SettingsDestination.VOIP, SettingsDestination.TRANSCRIPTS, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
             ).forEach { destination ->
                 ListItem(
                     headlineContent = { Text(destination.title) },
@@ -265,6 +266,11 @@ internal fun SettingsScreen(
                 }) { Text("Allow floating controls") }
             }
         }
+
+        if (section == SettingsDestination.TRANSCRIPTS) TranscriptSettings(
+            card = { title, content -> SettingCard(title, content) },
+            toggle = { title, subtitle, checked, onChange -> ToggleRow(title, subtitle, checked, onChange) },
+        )
 
         if (section == SettingsDestination.CONNECTION) {
             val active = ConnectionBackend.active

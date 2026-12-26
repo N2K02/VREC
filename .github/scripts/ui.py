@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""Finds things on the emulator's screen by their text: tap it, wait for it, or print all of it."""
+import re
+import subprocess
+import sys
+import time
+import xml.etree.ElementTree as ET
+
+
+def adb(*args):
+    return subprocess.run(["adb", *args], capture_output=True, text=True).stdout
+
+
+def nodes():
+    for _ in range(4):
+        adb("shell", "uiautomator dump /sdcard/ui.xml")
+        text = adb("exec-out", "cat", "/sdcard/ui.xml")
+        try:
+            return list(ET.fromstring(text).iter("node"))
+        except ET.ParseError:
+            time.sleep(1)
+    return []
+
+
+def label(node):
+    return " ".join(filter(None, [node.get("text"), node.get("content-desc")]))
+
+
+def find(words):
+    exact = [n for n in nodes() if words in (n.get("text"), n.get("content-desc"))]
+    return exact or [n for n in nodes() if words.lower() in label(n).lower()]
+
+
+def main():
+    action, words = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
+    if action == "show":
+        print("\n".join(filter(None, map(label, nodes()))))
+        return 0
+    deadline = time.time() + float(sys.argv[3] if len(sys.argv) > 3 else 20)
+    while True:
+        hits = find(words)
+        if hits:
+            if action == "tap":
+                left, top, right, bottom = map(int, re.findall(r"\d+", hits[-1].get("bounds")))
+                adb("shell", f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+            return 0
+        if time.time() > deadline:
+            print(f"Not on screen: {words}\n" + "\n".join(filter(None, map(label, nodes()))), file=sys.stderr)
+            return 1
+        if action == "tap":
+            adb("shell", "input swipe 500 1500 500 900 300")
+        time.sleep(1)
+
+
+sys.exit(main())

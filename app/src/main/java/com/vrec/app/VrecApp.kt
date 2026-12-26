@@ -1,11 +1,16 @@
 package com.vrec.app
 
 import android.app.Application
+import android.os.Build
 import com.vrec.app.update.AppUpdater
+import java.io.File
 
 class VrecApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Transcripts are written in a process of their own. It must not start a second ADB
+        // connection, updater or recorder next to the ones the main process looks after.
+        if (inTranscriptProcess()) return
         com.vrec.app.experimental.adb.ConnectionBackend.initialize(this)
         // Initialize diagnostics before updater, ADB discovery and recovery can emit events.
         Log.initialize(this)
@@ -20,5 +25,11 @@ class VrecApp : Application() {
         // jobs own their respective entry points. Deliberate Quit remains
         // persistent until the user opens the Activity.
         // AdbUserChoices.manuallyStopped(this) is checked at those entry points.
+    }
+
+    private fun inTranscriptProcess(): Boolean {
+        val name = if (Build.VERSION.SDK_INT >= 28) getProcessName()
+            else runCatching { File("/proc/self/cmdline").readText().trim('\u0000', ' ') }.getOrDefault("")
+        return name.endsWith(":transcribe")
     }
 }

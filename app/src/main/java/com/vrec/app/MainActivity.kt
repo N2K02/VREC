@@ -192,6 +192,7 @@ class MainActivity : ComponentActivity() {
         LiveUpdater.onResume(this)
         if (!shutdownBusy.value && !backendRelaunch.pending) ShizukuPermissionSetup.resumeAuthorizedSetup(this)
         // AdbLifecycle owns recovery; do not launch a competing 30-second loop.
+        CallMonitor.recoverLiveSimCall(this)
     }
 
     override fun onPause() {

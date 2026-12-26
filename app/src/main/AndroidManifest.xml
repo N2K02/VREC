@@ -167,6 +167,13 @@
             </intent-filter>
         </service>
 
+        <!-- Writes transcripts on this phone, away from the process that records calls. -->
+        <service
+            android:name=".transcript.TranscriptService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":transcribe" />
+
         <receiver
             android:name=".calls.CallControlReceiver"
             android:exported="false" />

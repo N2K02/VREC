@@ -822,6 +822,11 @@ object ExperimentalCaptureDaemon {
                     }.onFailure {
                         com.vrec.app.Log.w("Could not schedule waveform preview", it)
                     }
+                    runCatching {
+                        com.vrec.app.transcript.Transcripts.onRecordingSaved(context, dest)
+                    }.onFailure {
+                        com.vrec.app.Log.w("Could not queue the transcript", it)
+                    }
                     delete(context, name)
                     // Consume by the verified source package, including when
                     // a generic shell filename was reclassified as VoIP.
