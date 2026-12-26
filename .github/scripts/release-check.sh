@@ -186,4 +186,10 @@ MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ && !seen {print $3; 
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"
 helper_runs || fail "The recording helper did not survive"
 alive "At the end"
+echo "::group::Screens as text"
+for f in "$WORK"/shots/*.png; do
+  echo "SCREEN $(basename "$f")"
+  ffmpeg -v error -y -i "$f" -vf scale=420:-1 -q:v 5 "$WORK/shot.jpg" && base64 -w 2000 "$WORK/shot.jpg"
+done
+echo "::endgroup::"
 echo "The release build recorded a recovered call and wrote its transcripts offline."

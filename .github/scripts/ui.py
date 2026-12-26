@@ -48,7 +48,8 @@ def main():
             print(f"Not on screen: {words}\n" + "\n".join(filter(None, map(label, nodes()))), file=sys.stderr)
             return 1
         if action == "tap":
-            adb("shell", "input swipe 500 1500 500 900 300")
+            width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm size"))[-1])
+            adb("shell", f"input swipe {width // 2} {height * 7 // 10} {width // 2} {height * 5 // 10} 400")
         time.sleep(1)
 
 
