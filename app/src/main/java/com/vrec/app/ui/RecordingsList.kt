@@ -507,7 +507,7 @@ fun RecordingsList() {
             search = it
         }, modifier = Modifier.fillMaxWidth(),
             singleLine = true, shape = RoundedCornerShape(24.dp),
-            label = { Text(if (transcripts.isEmpty()) "Search caller, number, note…" else "Search callers, notes, what was said…") },
+            label = { Text(maxLines = 1, overflow = TextOverflow.Ellipsis, text = if (transcripts.isEmpty()) "Search caller, number, note…" else "Search names, notes, words…") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (search.isNotEmpty()) IconButton(onClick = { search = ""; selectedPaths = emptySet() }) {

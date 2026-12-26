@@ -87,7 +87,7 @@ only quote the call: VRec never writes a sentence nobody said.
 
 - **Nothing is sent anywhere.** Speech recognition runs on the phone and works in
   airplane mode. The only use of the internet is one download of the speech model
-  (about 162 MB, or 105 MB on phones with less than 4 GB of memory), over Wi-Fi
+  (about 155 MB, or 100 MB on phones with less than 4 GB of memory), over Wi-Fi
   unless you allow mobile data. Every file is checked against a fixed checksum.
 - **Automatic.** New calls are written down soon after they end, unless the battery
   is low; older recordings while the phone charges. It never runs during a call or
