@@ -1,3 +1,5 @@
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
@@ -26,6 +28,16 @@ android {
         versionCode = (findProperty("appVersionCode") as String?)?.toIntOrNull() ?: appVersionCode
         versionName = appVersion + ((findProperty("appVersionSuffix") as String?) ?: "")
     }
+
+    defaultConfig {
+        ndk {
+            // The speech library is large, so ship it for real phones only. Emulator checks add theirs.
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+            if (providers.gradleProperty("emulatorAbi").isPresent) abiFilters += "x86_64"
+        }
+    }
+    // Compressed in the APK, so an update downloads about half as much.
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     buildFeatures {
         buildConfig = true
@@ -90,14 +102,17 @@ dependencies {
     implementation("org.bouncycastle:bcprov-jdk15to18:1.87")
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.87")
     implementation("org.conscrypt:conscrypt-android:2.9.0")
+    // Speech recognition on the phone itself (Apache-2.0). Nothing is sent anywhere.
+    implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:1.13.8@aar")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.15")
-        implementation("dev.n2k02:updater:0.1.39")
+    implementation("dev.n2k02:theme:0.1.18")
+        implementation("dev.n2k02:updater:0.1.45")
     implementation("dev.n2k02:adb-core:0.1.8")
 }
 
@@ -142,8 +157,25 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     }
 }
 
+// The speech library comes from a file host rather than a package repository, so pin its content.
+val verifySpeechLibrary = tasks.register("verifySpeechLibrary") {
+    group = "verification"
+    description = "Reject a sherpa-onnx library that isn't the reviewed one"
+    val library = configurations.detachedConfiguration(
+        dependencies.create("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:1.13.8@aar"))
+    inputs.files(library)
+    doLast {
+        val digest = MessageDigest.getInstance("SHA-256").digest(library.singleFile.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        check(digest == "0dca55c15b73ddfe1e36a9f969b413ec357f94984344a51278595e29aa05fbd8") {
+            "sherpa-onnx has checksum $digest, which was never reviewed"
+        }
+    }
+}
+
 tasks.named("preBuild") {
     dependsOn(bundleVrecShellDaemon)
+    dependsOn(verifySpeechLibrary)
     dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
 

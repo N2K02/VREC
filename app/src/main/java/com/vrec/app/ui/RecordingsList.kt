@@ -109,6 +109,7 @@ import com.vrec.app.calls.CallHistoryResolver
 import com.vrec.app.recording.CallDirection
 import com.vrec.app.recording.Recording
 import com.vrec.app.recording.RecordingStore
+import com.vrec.app.transcript.Transcripts
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -137,6 +138,11 @@ fun RecordingsList() {
         refresh++
     }
     val storeRevision by RecordingStore.revision.collectAsState()
+    var transcriptOffer by remember(tick) {
+        mutableStateOf(!Transcripts.isOn(context) && !Transcripts.offerClosed(context))
+    }
+    // Pick up transcripts a restart or an update left waiting.
+    LaunchedEffect(tick) { withContext(Dispatchers.IO) { Transcripts.refresh(context.applicationContext) } }
     LaunchedEffect(tick) {
         withContext(Dispatchers.IO) {
             val cleaned = RecordingStore.cleanOldSaved(context)
@@ -149,6 +155,7 @@ fun RecordingsList() {
         loadedRecordings = withContext(Dispatchers.IO) { RecordingStore.list(context) }
     }
     val recordings = loadedRecordings.orEmpty()
+    val transcripts = rememberTranscriptPreviews(recordings, rememberTranscriptTick())
     LaunchedEffect(loadedRecordings) {
         val entries = loadedRecordings ?: return@LaunchedEffect
         withContext(Dispatchers.IO) {
@@ -291,7 +298,7 @@ fun RecordingsList() {
     var speed by rememberSaveable { mutableStateOf(1f) }
     val totalBytes = remember(loadedRecordings) { recordings.sumOf { it.sizeBytes } }
 
-    val visibleRecordings = remember(loadedRecordings, search, filter, sort) {
+    val visibleRecordings = remember(loadedRecordings, search, filter, sort, transcripts) {
         val q = search.trim()
         recordings.filter { rec ->
             val textMatch = q.isEmpty() || listOfNotNull(
@@ -300,7 +307,8 @@ fun RecordingsList() {
                 rec.notes, rec.sourceLabel,
                 RecordingListLabels.direction(rec.direction, rec.callFlowDirection), rec.file.name,
                 dateFmt.format(Date(rec.startedAt))
-            ).any { it.contains(q, ignoreCase = true) }
+            ).any { it.contains(q, ignoreCase = true) } ||
+                (q.length >= 2 && transcripts[rec.file.name]?.searchable?.contains(q) == true)
             textMatch && when (filter) {
                 RecordingFilter.ALL -> true
                 RecordingFilter.INCOMING ->
@@ -492,13 +500,14 @@ fun RecordingsList() {
             }
         }
 
+    if (transcriptOffer && recordings.isNotEmpty()) TranscriptOffer { transcriptOffer = false }
     if (recordings.isNotEmpty()) {
         OutlinedTextField(value = search, onValueChange = {
             if (search != it) selectedPaths = emptySet()
             search = it
         }, modifier = Modifier.fillMaxWidth(),
             singleLine = true, shape = RoundedCornerShape(24.dp),
-            label = { Text("Search caller, number, note…") },
+            label = { Text(maxLines = 1, overflow = TextOverflow.Ellipsis, text = if (transcripts.isEmpty()) "Search caller, number, note…" else "Search names, notes, words…") },
             leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
             trailingIcon = {
                 if (search.isNotEmpty()) IconButton(onClick = { search = ""; selectedPaths = emptySet() }) {
@@ -601,6 +610,7 @@ fun RecordingsList() {
                         }
                     },
                     onStop = { if (active) stopPlayback() },
+                    said = transcripts[rec.file.name]?.headline,
                     onShare = { share(rec) }, onActions = { actionsRecording = rec })
             }
         }
@@ -857,6 +867,7 @@ private fun RecordingRow(
     durationMs: Long, selected: Boolean, selectionMode: Boolean,
     onSelect: () -> Unit, onOpen: () -> Unit, onPlay: () -> Unit,
     onSeek: (Float) -> Unit, onStop: () -> Unit, onShare: () -> Unit, onActions: () -> Unit,
+    said: String? = null,
 ) {
     val context = LocalContext.current
     // Never launch dozens of simultaneous audio decoders while scrolling the list.
@@ -1047,6 +1058,9 @@ private fun RecordingRow(
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             if (rec.favorite) Text("★ Favorite", style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.primary)
+            if (said != null) Text("“$said”", maxLines = 2, overflow = TextOverflow.Ellipsis,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (rec.notes.isNotBlank()) Text(rec.notes, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -1228,6 +1242,7 @@ private fun RecordingDetailsDialog(
             Column(Modifier.fillMaxWidth().weight(1f, fill = false)
                 .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                TranscriptSection(rec, canSeek = active, onSeek = onSeek)
                 RecordingDetailSection("Call details") {
                     DetailLine("Call type", callType)
                     if (rec.direction == CallDirection.VOIP ||
@@ -1377,7 +1392,7 @@ private fun RecordingDetailAction(
 }
 
 @Composable
-private fun RecordingDetailSection(
+internal fun RecordingDetailSection(
     title: String,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
@@ -1457,7 +1472,7 @@ private fun formatDuration(ms: Long): String {
     val totalSec = ms.coerceAtLeast(0) / 1000
     return "%d:%02d".format(totalSec / 60, totalSec % 60)
 }
-private fun formatSize(bytes: Long): String {
+internal fun formatSize(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
     val kb = bytes / 1024.0
     if (kb < 1024) return "%.1f KB".format(Locale.ROOT, kb)

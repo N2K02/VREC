@@ -342,7 +342,10 @@ object RecordingStore {
     fun deleteTrashed(context: Context, recording: Recording): Boolean = synchronized(metadataLock) {
         if (!isIn(recording.file, trashDir(context)) || !matchesAudioSnapshot(recording))
             return@synchronized false
-        deleteAudio(recording.file).also { notifySaved() }
+        deleteAudio(recording.file).also {
+            com.vrec.app.transcript.TranscriptStore.delete(context, recording.file.name)
+            notifySaved()
+        }
     }
 
     fun purgeTrash(context: Context, nowMs: Long = System.currentTimeMillis()) {
@@ -357,6 +360,12 @@ object RecordingStore {
                     changed = changed || !audio.exists()
                 }
             }
+        }
+        // What was said must not outlive the recording it came from.
+        // An unreadable folder says nothing about which recordings exist.
+        recordingsPath(context).listFiles(::isAudioFile)?.let { saved ->
+            val kept = (saved.toList() + directory.listFiles(::isAudioFile).orEmpty()).mapTo(HashSet()) { it.name }
+            com.vrec.app.transcript.TranscriptStore.prune(context, kept)
         }
         if (changed) notifySaved()
     }
