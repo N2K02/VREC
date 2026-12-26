@@ -1245,9 +1245,11 @@ public final class Main {
      * disk complete.
      */
     private static final int COMMAND_FETCH = 'F';
+    private static final int COMMAND_FETCH_VERIFIED = 'f';
     private static final int COMMAND_DELETE = 'D';
     private static final int COMMAND_SET_ENABLED = 'E';
     private static final int COMMAND_LIST = 'L';
+    private static final int COMMAND_LIST_VERIFIED = 'l';
     private static final int COMMAND_CAPTURE_CONTROL = 'Y';
     private static volatile boolean userPausedCapture = false;
     private static volatile boolean userStoppedCapture = false;
@@ -2198,7 +2200,7 @@ public final class Main {
             client.getOutputStream().flush();
             return;
         }
-        if (command == COMMAND_LIST) {
+        if (command == COMMAND_LIST || command == COMMAND_LIST_VERIFIED) {
             // Every recording still on disk, newest-relevant or not, one name per
             // line. The app fetches these on startup to collect anything a crash
             // or a reboot left behind before it could be saved.
@@ -2208,6 +2210,9 @@ public final class Main {
             // before it is the active one, and in between it looked finished.
             synchronized (Main.class) {
                 File[] files = dir.listFiles((d, n) -> n.startsWith(REC_PREFIX) && n.endsWith(REC_SUFFIX));
+                if (files == null && command == COMMAND_LIST_VERIFIED) {
+                    throw new IOException("Could not enumerate shell recordings");
+                }
                 if (files != null) {
                     // Skip the one being written right now: it is not finished.
                     String activeName = activeName();
@@ -2219,13 +2224,17 @@ public final class Main {
                 }
             }
             OutputStream os = client.getOutputStream();
-            int count = 0;
-            for (String name : names) {
-                os.write((name + "\n").getBytes("UTF-8"));
-                count++;
+            if (command == COMMAND_LIST_VERIFIED) {
+                byte[] payload = (names.isEmpty() ? "" : String.join("\n", names) + "\n")
+                        .getBytes(StandardCharsets.UTF_8);
+                if (payload.length > 1024 * 1024) throw new IOException("Recording list is too large");
+                RecordingTransfer.write(os, RecordingTransfer.LIST, payload.length,
+                        new java.io.ByteArrayInputStream(payload));
+            } else {
+                for (String name : names) os.write((name + "\n").getBytes(StandardCharsets.UTF_8));
+                os.flush();
             }
-            os.flush();
-            Ln.i("session: listed " + count + " pending recording(s)");
+            Ln.i("session: listed " + names.size() + " pending recording(s)");
             return;
         }
         if (command == COMMAND_SET_ENABLED) {
@@ -2390,7 +2399,7 @@ public final class Main {
             client.getOutputStream().flush();
             return;
         }
-        if (command == COMMAND_FETCH) {
+        if (command == COMMAND_FETCH || command == COMMAND_FETCH_VERIFIED) {
             String name = readName(client);
             File file = recFileFor(name);
             if (name.equals(activeName())) {
@@ -2415,6 +2424,10 @@ public final class Main {
             fetches.incrementAndGet();
             try (FileInputStream in = new FileInputStream(file)) {
                 OutputStream os = client.getOutputStream();
+                if (command == COMMAND_FETCH_VERIFIED) {
+                    RecordingTransfer.write(os, RecordingTransfer.AUDIO, in.getChannel().size(), in);
+                    return;
+                }
                 byte[] buf = new byte[64 * 1024];
                 int n;
                 while ((n = in.read(buf)) > 0) {

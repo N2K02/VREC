@@ -1,12 +1,17 @@
 package com.vrec.app.experimental.daemon
 
 import android.content.Context
+import android.os.SystemClock
+import com.vrec.app.calls.WhatsAppUnansweredCapture
+import com.vrec.app.calls.whatsappUnansweredCapture
 import android.content.ContentValues
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.annotation.RequiresApi
 import com.vrec.app.Prefs
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.media.MediaMuxer
 import android.util.Log
 import com.vrec.app.experimental.adb.AdbTransport
@@ -531,23 +536,31 @@ object ExperimentalCaptureDaemon {
         }
     }.getOrNull()
 
-    /** Daemon protocol returns complete, finished call files one filename per line. */
+    /** An empty list is trustworthy only after a complete transfer from the authenticated helper. */
     suspend fun pending(context: Context): List<String> = withContext(Dispatchers.IO) {
-        runCatching {
-            open(context, 'L').use {
-                it.getInputStream().bufferedReader().readLines()
-                    .filter { n -> n.matches(Regex("vrec_rec_[A-Za-z0-9_.-]+[.]dat")) }
+        try {
+            open(context, 'l').use { socket ->
+                RecordingTransfer.readList(DataInputStream(socket.getInputStream().buffered()), ::validRecordingName)
             }
-        }.getOrElse { failure ->
-            com.vrec.app.Log.w("Capture diagnostic: unable to list shell recordings; helper may be detached", failure)
-            throw failure
+        } catch (failure: Exception) {
+            if (failure is CancellationException) throw failure
+            val stale = runningBuildStatus(context) == ShellHelperBuildPolicy.Decision.STALE
+            val reason = if (stale) "Older recorder helper cannot verify pending recordings. " +
+                "Restart or repair the helper after the call; existing captures will be kept."
+                else "Could not verify the helper's pending recordings"
+            com.vrec.app.Log.w("Capture diagnostic: " + reason, failure)
+            throw IOException(reason, failure)
         }
     }
 
+    private val recordingName = Regex("vrec_rec_[A-Za-z0-9_.-]+[.]dat")
+
+    private fun validRecordingName(name: String): Boolean =
+        name.length <= 512 && recordingName.matches(name)
+
     private fun nameBytes(name: String): ByteArray {
-        require(name.matches(Regex("vrec_rec_[A-Za-z0-9_.-]+[.]dat")))
+        require(validRecordingName(name))
         val b = name.toByteArray(Charsets.UTF_8)
-        require(b.size <= 512)
         return byteArrayOf((b.size shr 8).toByte(), b.size.toByte()) + b
     }
 
@@ -597,11 +610,10 @@ object ExperimentalCaptureDaemon {
                 )
             }
         } else null
-        (watcherHealthy && missed != true) to when (missed) {
-            true -> "The call log contains a recent call not observed by the recorder"
-            false -> RecordingWatchHealth.verdict(snapshot, mode) + "; no missing calls found"
-            null -> RecordingWatchHealth.verdict(snapshot, mode) + "; call log coverage not checked"
-        }
+        (watcherHealthy && missed != true) to (
+            RecordingWatchHealth.verdict(snapshot, mode) + "; " +
+                com.vrec.app.calls.MissedCallWatchAudit.coverageDescription(missed)
+        )
     }
 
     /** Confirm an outgoing cellular call really connected, not merely went OFFHOOK. */
@@ -652,11 +664,22 @@ object ExperimentalCaptureDaemon {
             } else {
                 com.vrec.app.Log.i("Capture diagnostic: shell import found " + waiting.size + " pending recording(s)")
             }
+            val destinationDir = if (waiting.isNotEmpty()) {
+                val external = context.getExternalFilesDir(null)
+                    ?: throw IOException("Recording storage is unavailable; shell originals retained")
+                File(external, "recordings").apply {
+                    if (!isDirectory && !mkdirs() && !isDirectory) {
+                        throw IOException("Recording storage is unavailable; shell originals retained")
+                    }
+                }
+            } else null
             var firstFailure: String? = null
             for (name in waiting) {
                 val identity = ShellRecordingIdentity.fromName(name)
                 if (identity == null) {
-                    Log.w(TAG, "Skipping unknown shell recording identity: " + name)
+                    Log.w(TAG, "Retaining unknown shell recording identity: " + name)
+                    failures++
+                    if (firstFailure == null) firstFailure = "Unknown recording identity"
                     continue
                 }
                 val started = identity.startedAt
@@ -677,26 +700,37 @@ object ExperimentalCaptureDaemon {
                     " namePresent=" + (!caller?.name.isNullOrBlank() || !caller?.originalCallerName.isNullOrBlank()) +
                     " flowPresent=" + (!caller?.flowDirection.isNullOrBlank()) +
                     " mediaPresent=" + (!caller?.mediaType.isNullOrBlank()))
-                val dest = File(RecordingStore.dir(context), name.removeSuffix(".dat") + ".ogg")
-                if (dest.exists() && dest.length() > 100L &&
-                    RecordingStore.hasValidMetadata(dest)) {
-                    // A completed import already has audio AND metadata.
-                    // Preserve the shell original if a prior import crashed
-                    // after publishing audio but before metadata was written.
-                    delete(context, name)
-                    continue
-                }
-                val temp = File(dest.parentFile, dest.name + ".tmp")
-                // Never leave a stale partial import as a valid recording.
-                if (dest.exists() && !RecordingStore.hasValidMetadata(dest)) {
-                    check(dest.delete()) { "Cannot remove incomplete previous import" }
-                }
-                temp.delete()
-                var packets = 0L
+                val preferred = File(checkNotNull(destinationDir), name.removeSuffix(".dat") + ".ogg")
+                var stage: File? = null
                 try {
-                    open(context, 'F', nameBytes(name)).use { sock ->
+                    // Keep legacy audio+metadata that has no proof of complete transfer.
+                    // Recover its shell original into a separate, deterministic copy.
+                    val dest = if (preferred.exists() && !RecordingStore.verifiedShellImport(preferred))
+                        File(preferred.parentFile, preferred.nameWithoutExtension + ".verified.ogg")
+                    else preferred
+                    if (RecordingStore.hasValidMetadata(dest) &&
+                        RecordingStore.verifiedShellImport(dest)) {
+                        delete(context, name)
+                        if (caller != null) journal.consumeMatch(context, caller)
+                        else journal.consume(context, started, identity.appPackage)
+                        RecordingStore.notifySaved()
+                        continue
+                    }
+                    check(!dest.exists()) { "Cannot overwrite an unverified local recording" }
+                    if (!preferred.exists() && WhatsAppUnansweredCapture.isWhatsApp(identity.appPackage) &&
+                        shouldSkipUnansweredWhatsApp(name)) {
+                        delete(context, name)
+                        whatsappUnansweredCapture.forgetFile(name)
+                        if (caller != null) journal.consumeMatch(context, caller)
+                        com.vrec.app.Log.i("Skipped an outgoing WhatsApp call confirmed canceled before answer")
+                        continue
+                    }
+                    val temp = File.createTempFile(".shell-import-", ".tmp", dest.parentFile)
+                    stage = temp
+                    var packets = 0L
+                    open(context, 'f', nameBytes(name)).use { sock ->
                         sock.soTimeout = 30_000
-                        AudioStream(sock).use { stream ->
+                        AudioStream(sock, verified = true).use { stream ->
                             check(stream.codecId.equals("opus", ignoreCase = true)) {
                                 "Expected Opus data, got " + stream.codecId
                             }
@@ -713,7 +747,9 @@ object ExperimentalCaptureDaemon {
                                         }
                                     }
                                     packets = muxer.packets
+                                    check(muxer.finish()) { "Could not finalize the complete Opus recording" }
                                 }
+                                output.fd.sync()
                             }
                         }
                     }
@@ -721,15 +757,14 @@ object ExperimentalCaptureDaemon {
                     require(packets > 0 && temp.length() > 100L) {
                         "Recorder returned no useful Opus packets"
                     }
-                    check(temp.renameTo(dest)) { "Cannot finalize recording" }
+                    check(hasReadableOpus(temp)) { "Muxed recording has no readable Opus sample" }
                     val durationMs = packets * 20L
                     val voip = direction == CallDirection.VOIP
                     val health = recordingHealth(context, name)
                     if (ImportBatchPolicy.shouldDiscardSilent(Prefs.discardSilent(context), health)) {
-                        check(dest.delete()) { "Cannot discard confirmed silent audio" }
+                        delete(context, name)
                         if (caller != null) journal.consumeMatch(context, caller)
                         else journal.consume(context, started, identity.appPackage)
-                        delete(context, name)
                         com.vrec.app.Log.i("Capture diagnostic: discarded confirmed silent shell recording")
                         continue
                     }
@@ -747,7 +782,7 @@ object ExperimentalCaptureDaemon {
                                 ?.takeIf { it != number }
                         }
                     check(RecordingStore.writeMeta(
-                        dest, direction, contactName ?: caller?.number ?:
+                        temp, direction, contactName ?: caller?.number ?:
                             ShellVoipLabels.forPackage(caller?.packageName ?: identity.appPackage), label,
                         silent = health?.contains("BOTH_CHANNELS_QUIET") == true ||
                             health?.contains("NO_AUDIO") == true,
@@ -768,7 +803,11 @@ object ExperimentalCaptureDaemon {
                         startedAtOverride = started,
                         endedAtOverride = started + durationMs,
                         audioHealth = health,
+                        shellImportSha256 = RecordingStore.shellImportDigest(temp),
                     )) { "Cannot save recording metadata" }
+                    RecordingStore.publishShellImport(temp, dest)
+                    RecordingStore.notifySaved()
+                    collected++
                     com.vrec.app.Log.i("Capture diagnostic: saved shell recording bytes=" + dest.length() + " durationMs=" + durationMs + " audioHealth=" + (health ?: "unavailable"))
                     // A valid Ogg file is not evidence that both voices were captured.
                     // Warn on suspicious VoIP channel levels, but never discard
@@ -776,12 +815,6 @@ object ExperimentalCaptureDaemon {
                     com.vrec.app.recording.VoipAudioQualityPolicy.warning(voip, health)?.let {
                         com.vrec.app.recording.RecordingFailureNotice.warn(context, it)
                     }
-                    // Consume by the verified source package, including when
-                    // a generic shell filename was reclassified as VoIP.
-                    if (caller != null) journal.consumeMatch(context, caller)
-                    else journal.consume(context, started, identity.appPackage)
-                    delete(context, name)
-                    RecordingStore.notifySaved()
                     // Defer waveform decoding: importing and saving the audio must
                     // finish promptly even for hour-long calls.
                     runCatching {
@@ -789,7 +822,11 @@ object ExperimentalCaptureDaemon {
                     }.onFailure {
                         com.vrec.app.Log.w("Could not schedule waveform preview", it)
                     }
-                    collected++
+                    delete(context, name)
+                    // Consume by the verified source package, including when
+                    // a generic shell filename was reclassified as VoIP.
+                    if (caller != null) journal.consumeMatch(context, caller)
+                    else journal.consume(context, started, identity.appPackage)
                 } catch (t: Throwable) {
                     if (t is CancellationException) throw t
                     // One bad or truncated shell file must not block later
@@ -797,13 +834,13 @@ object ExperimentalCaptureDaemon {
                     // only temporary app-side output is discarded.
                     Log.w(TAG, "Import failed for " + name, t)
                     com.vrec.app.Log.w("Capture diagnostic: shell recording import failed file=" + name + " cause=" + t.javaClass.simpleName + ": " + (t.message ?: "unknown"))
-                    temp.delete()
                     failures++
                     com.vrec.app.recording.RecordingFailureNotice.warn(
-                        context, "A recording could not be saved. Check free storage and Diagnostics; " +
-                            "the original shell capture was kept for retry.", keepUntilDismissed = true)
+                        context, "A recording could not be fully imported or its shell cleanup " +
+                            "could not be confirmed. Check Recorder health and retry.", keepUntilDismissed = true)
                     if (firstFailure == null) firstFailure = t.message ?: t.javaClass.simpleName
-                    continue
+                } finally {
+                    runCatching { stage?.let(RecordingStore::cleanShellImportStage) }
                 }
             }
             message.value = ImportBatchPolicy.message(collected, failures)
@@ -812,14 +849,46 @@ object ExperimentalCaptureDaemon {
             }
             collected
         }.onFailure {
+            if (it is CancellationException) throw it
             message.value = "Import failed: " + it.message
         }
         }
     }
 
+    private fun hasReadableOpus(file: File): Boolean {
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME) == "audio/opus"
+            } ?: return false
+            extractor.selectTrack(track)
+            return extractor.readSampleData(java.nio.ByteBuffer.allocate(64 * 1024), 0) > 0
+        } finally {
+            extractor.release()
+        }
+    }
+
+    private suspend fun shouldSkipUnansweredWhatsApp(name: String): Boolean {
+        // FINISHED can arrive just before Telecom's terminal callback.
+        repeat(10) {
+            when (whatsappUnansweredCapture.importDecision(name, SystemClock.elapsedRealtime())) {
+                WhatsAppUnansweredCapture.Import.KEEP -> return false
+                WhatsAppUnansweredCapture.Import.DISCARD -> return true
+                WhatsAppUnansweredCapture.Import.WAIT_FOR_TERMINAL -> delay(150L)
+            }
+        }
+        // Do not keep a detached segment waiting, and never infer an answer
+        // or a cancellation from a missing observer event.
+        whatsappUnansweredCapture.forgetFile(name)
+        return false
+    }
+
     private fun delete(context: Context, name: String) {
-        runCatching {
-            open(context, 'D', nameBytes(name)).use { it.getInputStream().read() }
+        open(context, 'D', nameBytes(name)).use { socket ->
+            check(socket.getInputStream().bufferedReader().readLine() == "OK") {
+                "The helper did not confirm removal of the retained shell recording"
+            }
         }
     }
 

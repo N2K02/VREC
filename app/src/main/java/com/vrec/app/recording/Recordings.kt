@@ -6,6 +6,7 @@ import com.vrec.app.Log
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -142,6 +143,7 @@ object RecordingStore {
         originalCallerName: String? = null,
         phoneNumbers: List<String> = emptyList(),
         callNameHistory: List<String> = emptyList(),
+        shellImportSha256: String? = null,
     ): Boolean {
         val started = startedAtOverride ?: runCatching { stamp().parse(file.name.take(15))?.time }.getOrNull()
             ?: file.lastModified().takeIf { it > 0 }
@@ -180,6 +182,7 @@ object RecordingStore {
             .put("notes", "")
             .put("favorite", false)
             .put("bookmarksMs", JSONArray())
+        if (shellImportSha256 != null) json.put("shellImportSha256", shellImportSha256)
         if (audioHealth != null) {
             json.put("audioHealth", audioHealth)
                 .put("audioHealthWarning", audioHealth.contains("QUIET") ||
@@ -425,6 +428,40 @@ object RecordingStore {
     /** AtomicFile recovers the previous completed state on interrupted writes. */
     fun hasValidMetadata(file: File): Boolean =
         readJson(file)?.optInt("schemaVersion", 0) == 3
+
+    internal fun shellImportDigest(file: File): String {
+        val digest = MessageDigest.getInstance("SHA-256")
+        file.inputStream().use { input ->
+            val buffer = ByteArray(64 * 1024)
+            while (true) {
+                val count = input.read(buffer)
+                if (count < 0) break
+                digest.update(buffer, 0, count)
+            }
+        }
+        return digest.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    internal fun verifiedShellImport(file: File): Boolean {
+        if (!file.isFile || !hasValidMetadata(file)) return false
+        val digest = readJson(file)?.optString("shellImportSha256").orEmpty()
+        return digest.matches(Regex("[0-9a-f]{64}")) && shellImportDigest(file) == digest
+    }
+
+    /** Metadata is already fsynced by AtomicFile and audio is fsynced by the importer. */
+    internal fun publishShellImport(staged: File, destination: File) = synchronized(metadataLock) {
+        ShellRecordingPublication.publish(
+            staged, destination, ::sidecar, ::verifiedShellImport,
+            recoverableSidecar = {
+                readJson(it)?.optString("shellImportSha256").orEmpty().matches(Regex("[0-9a-f]{64}"))
+            },
+        )
+    }
+
+    internal fun cleanShellImportStage(staged: File) {
+        staged.delete()
+        AtomicFile(sidecar(staged)).delete()
+    }
 
     private fun read(file: File): Recording {
         val modifiedAt = file.lastModified()

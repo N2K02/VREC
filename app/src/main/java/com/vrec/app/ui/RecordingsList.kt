@@ -25,13 +25,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.widget.Toast
-import android.media.MediaPlayer
 import android.media.MediaMetadataRetriever
+import com.vrec.app.recording.RecordingPlaybackService
 import androidx.compose.material.icons.filled.Edit
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.text.style.TextAlign
-import android.os.Build
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -121,7 +120,7 @@ private data class TrashRequest(val kind: TrashRequestKind, val targets: List<Re
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-fun RecordingsList(initialRecordingPath: String? = null) {
+fun RecordingsList() {
     val context = LocalContext.current
     val tick = rememberOnResumeTick()
     val scope = rememberCoroutineScope()
@@ -239,32 +238,15 @@ fun RecordingsList(initialRecordingPath: String? = null) {
             if (changed > 0) refresh++
         }
     }
-    var playingPath by remember {
-        mutableStateOf<String?>(com.vrec.app.recording.RecordingPlaybackService.currentPath)
-    }
-    var playbackPaused by remember {
-        mutableStateOf(com.vrec.app.recording.RecordingPlaybackService.paused)
-    }
+    val playback by RecordingPlaybackService.snapshot.collectAsState()
+    val playingPath = playback.path
+    val playbackPaused = playback.paused
+    val playbackDuration = playback.durationMs
     var playbackError by remember { mutableStateOf<String?>(null) }
     var playbackPosition by remember { mutableStateOf(0L) }
-    var playbackDuration by remember { mutableStateOf(0L) }
-    val player = remember { com.vrec.app.recording.RecordingPlaybackService.player }
     var currentRecording by remember { mutableStateOf<Recording?>(null) }
     var trashRequest by remember { mutableStateOf<TrashRequest?>(null) }
     var overflowOpen by remember { mutableStateOf(false) }
-    var consumedInitialPath by rememberSaveable { mutableStateOf<String?>(null) }
-    LaunchedEffect(initialRecordingPath, loadedRecordings) {
-        if (initialRecordingPath == null) {
-            consumedInitialPath = null
-        } else if (initialRecordingPath != consumedInitialPath) {
-            // Never substitute a newer or unrelated recording for the guided test candidate.
-            recordings.firstOrNull { it.file.absolutePath == initialRecordingPath }?.let {
-                currentRecording = it
-                consumedInitialPath = initialRecordingPath
-                showTrash = false
-            }
-        }
-    }
     var search by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf(RecordingFilter.ALL) }
     var sort by rememberSaveable { mutableStateOf(RecordingSort.NEWEST) }
@@ -349,33 +331,20 @@ fun RecordingsList(initialRecordingPath: String? = null) {
     LaunchedEffect(visiblePaths) { selectedPaths = selectedPaths.intersect(visiblePaths) }
 
     LaunchedEffect(playingPath) {
-        while (playingPath != null) {
-            playbackPosition = runCatching { player.currentPosition.toLong() }.getOrDefault(0L)
-            playbackDuration = runCatching { player.duration.toLong() }.getOrDefault(0L).coerceAtLeast(0L)
+        playbackPosition = 0L
+        val path = playingPath ?: return@LaunchedEffect
+        while (true) {
+            playbackPosition = RecordingPlaybackService.positionMs(path)
             delay(250L)
         }
     }
-
-    // The foreground service owns MediaPlayer listeners even when this page is disposed.
-    // Reconcile external headset/notification controls while the page is visible.
-    LaunchedEffect(Unit) {
-        while (true) {
-            val servicePath = com.vrec.app.recording.RecordingPlaybackService.currentPath
-            if (servicePath != playingPath) playingPath = servicePath
-            playbackPaused = com.vrec.app.recording.RecordingPlaybackService.paused
-            delay(300L)
-        }
+    LaunchedEffect(playback) {
+        if (playback.error != null) playbackError = playback.error
+        if (playback.path != null) speed = playback.speed
     }
 
     fun stopPlayback() {
-        com.vrec.app.recording.RecordingPlaybackService.send(
-            context, com.vrec.app.recording.RecordingPlaybackService.ACTION_STOP)
-        runCatching { player.reset() }
-        com.vrec.app.recording.RecordingPlaybackService.currentPath = null
-        playingPath = null
-        playbackPaused = false
-        playbackPosition = 0L
-        playbackDuration = 0L
+        RecordingPlaybackService.send(context, RecordingPlaybackService.ACTION_STOP)
     }
 
     // A changed search/filter must not end background playback. Only actual deletion
@@ -387,42 +356,10 @@ fun RecordingsList(initialRecordingPath: String? = null) {
         }
     }
 
-    /** Play / pause / resume, following ShizuCallRecorder's single active-player behaviour. */
     fun togglePlay(rec: Recording) {
         playbackError = null
-        if (playingPath == rec.file.absolutePath) {
-            runCatching {
-                if (playbackPaused) player.start() else player.pause()
-                playbackPaused = !playbackPaused
-                com.vrec.app.recording.RecordingPlaybackService.paused = playbackPaused
-                com.vrec.app.recording.RecordingPlaybackService.send(
-                    context, com.vrec.app.recording.RecordingPlaybackService.ACTION_REFRESH)
-            }.onFailure {
-                stopPlayback()
-                playbackError = "Could not resume playback."
-            }
-        } else {
-            runCatching {
-                player.reset()
-                player.setDataSource(rec.file.absolutePath)
-                player.prepare()
-                if (Build.VERSION.SDK_INT >= 23) player.playbackParams = player.playbackParams.setSpeed(speed)
-                playbackDuration = player.duration.toLong().coerceAtLeast(0L)
-                player.start()
-                com.vrec.app.recording.RecordingPlaybackService.setRecording(rec)
-                com.vrec.app.recording.RecordingPlaybackService.currentPath = rec.file.absolutePath
-                com.vrec.app.recording.RecordingPlaybackService.paused = false
-                check(com.vrec.app.recording.RecordingPlaybackService.send(
-                    context, com.vrec.app.recording.RecordingPlaybackService.ACTION_REFRESH)) {
-                    "Playback notification could not be started."
-                }
-                playingPath = rec.file.absolutePath
-                playbackPaused = false
-                playbackPosition = 0L
-            }.onFailure {
-                stopPlayback()
-                playbackError = "Could not play this recording. The file may be unavailable or unsupported."
-            }
+        if (!RecordingPlaybackService.toggle(context, rec, speed)) {
+            playbackError = "Playback notification could not be started."
         }
     }
 
@@ -657,10 +594,12 @@ fun RecordingsList(initialRecordingPath: String? = null) {
                         selectedPaths = if (rec.file.absolutePath in selectedPaths) selectedPaths - rec.file.absolutePath
                             else selectedPaths + rec.file.absolutePath
                     }, onOpen = { currentRecording = rec }, onPlay = { togglePlay(rec) },
-                    onSeek = { value -> if (active) runCatching {
-                        player.seekTo((value * playbackDuration).toInt().coerceAtLeast(0))
-                        playbackPosition = (value * playbackDuration).toLong()
-                    } },
+                    onSeek = { value ->
+                        val position = (value * playbackDuration).toLong()
+                        if (active && RecordingPlaybackService.seek(context, rec.file.absolutePath, position)) {
+                            playbackPosition = position
+                        }
+                    },
                     onStop = { if (active) stopPlayback() },
                     onShare = { share(rec) }, onActions = { actionsRecording = rec })
             }
@@ -752,7 +691,11 @@ fun RecordingsList(initialRecordingPath: String? = null) {
             active = playingPath == rec.file.absolutePath, speed = speed,
             positionMs = if (playingPath == rec.file.absolutePath) playbackPosition else 0L,
             playbackDurationMs = if (playingPath == rec.file.absolutePath) playbackDuration else rec.durationMs,
-            onSeek = { ms -> if (playingPath == rec.file.absolutePath) runCatching { player.seekTo(ms.toInt()); playbackPosition = ms } },
+            onSeek = { ms ->
+                if (playingPath == rec.file.absolutePath && RecordingPlaybackService.seek(context, rec.file.absolutePath, ms)) {
+                    playbackPosition = ms
+                }
+            },
             onStop = { stopPlayback() },
             onDismiss = { currentRecording = null },
             onSave = { notes, favorite, name, number, country, sim, carrier, flow ->
@@ -771,12 +714,12 @@ fun RecordingsList(initialRecordingPath: String? = null) {
             onPlay = { togglePlay(rec) },
             onSpeed = {
                 speed = when (speed) { 1f -> 1.25f; 1.25f -> 1.5f; 1.5f -> 2f; else -> 1f }
-                if (playingPath == rec.file.absolutePath && Build.VERSION.SDK_INT >= 23) {
-                    runCatching { player.playbackParams = player.playbackParams.setSpeed(speed) }
+                if (playingPath == rec.file.absolutePath) {
+                    RecordingPlaybackService.speed(context, rec.file.absolutePath, speed)
                 }
             },
             onBookmark = {
-                val position = if (playingPath == rec.file.absolutePath) runCatching { player.currentPosition.toLong() }.getOrDefault(0L) else 0L
+                val position = if (playingPath == rec.file.absolutePath) RecordingPlaybackService.positionMs(rec.file.absolutePath) else 0L
                 mutateLibrary(action = { RecordingStore.addBookmark(rec, position) },
                     onResult = { saved ->
                         if (saved) refresh++

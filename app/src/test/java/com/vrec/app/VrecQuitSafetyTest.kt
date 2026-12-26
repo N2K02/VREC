@@ -29,9 +29,10 @@ class VrecQuitSafetyTest {
         assertTrue(VrecQuitSafety.sequence(
             { steps += "disable"; true },
             { steps += "import"; true },
+            { steps += "confirm no pending"; true },
             { steps += "exit"; true },
         ))
-        assertEquals(listOf("disable", "import", "exit"), steps)
+        assertEquals(listOf("disable", "import", "confirm no pending", "exit"), steps)
     }
 
     @Test fun backendSwitchPreservesPriorRecordingSettingOnlyAfterActivation() {
@@ -42,25 +43,58 @@ class VrecQuitSafetyTest {
                     recordingWasEnabled = wasEnabled,
                     activateBackend = { steps += "activate"; activated },
                     restoreRecordingPreference = { steps += "restore" },
+                    relaunch = { steps += "relaunch" },
                 ))
                 assertEquals(
-                    if (wasEnabled && activated) listOf("activate", "restore") else listOf("activate"),
+                    when {
+                        !activated && wasEnabled -> listOf("activate", "restore")
+                        !activated -> listOf("activate")
+                        wasEnabled -> listOf("activate", "restore", "relaunch")
+                        else -> listOf("activate", "relaunch")
+                    },
                     steps,
                 )
             }
         }
     }
 
+    @Test fun backendRelaunchWaitsForForegroundAndOnlyRunsOnce() {
+        val gate = VrecQuitSafety.ForegroundRelaunch()
+        var launches = 0
+        assertFalse(gate.dispatch(true) { launches++ })
+        gate.request()
+        assertFalse(gate.dispatch(false) { launches++ })
+        assertTrue(gate.pending)
+        assertEquals(0, launches)
+        assertTrue(gate.dispatch(true) { launches++ })
+        assertFalse(gate.dispatch(true) { launches++ })
+        assertEquals(1, launches)
+    }
+
+    @Test fun failedRelaunchCanBeRetriedOnNextForeground() {
+        val gate = VrecQuitSafety.ForegroundRelaunch()
+        gate.request()
+        try {
+            gate.dispatch(true) { error("launch blocked") }
+            error("Expected launch to fail")
+        } catch (failure: IllegalStateException) {
+            assertEquals("launch blocked", failure.message)
+        }
+        assertTrue(gate.pending)
+        assertTrue(gate.dispatch(true) {})
+    }
+
     @Test fun failureDoesNotDisconnectOrProceedToLaterStages() = runBlocking {
-        for (failedStage in listOf("disable", "import", "exit")) {
+        for (failedStage in listOf("disable", "import", "confirm no pending", "exit")) {
             val steps = mutableListOf<String>()
             assertFalse(VrecQuitSafety.sequence(
                 { steps += "disable"; failedStage != "disable" },
                 { steps += "import"; failedStage != "import" },
+                { steps += "confirm no pending"; failedStage != "confirm no pending" },
                 { steps += "exit"; failedStage != "exit" },
             ))
-            val expected = listOf("disable", "import", "exit").take(
-                listOf("disable", "import", "exit").indexOf(failedStage) + 1)
+            val expected = listOf("disable", "import", "confirm no pending", "exit").take(
+                listOf("disable", "import", "confirm no pending", "exit").indexOf(failedStage) + 1)
             assertEquals(expected, steps)
         }
     }
