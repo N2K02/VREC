@@ -30,9 +30,6 @@ updates:
       - n2k02-updater
     multi-ecosystem-group: all-dependencies
     patterns: ["*"]
-    ignore:
-      # Newer versions carry telemetry. See app/build.gradle.kts.
-      - dependency-name: "com.microsoft.onnxruntime:onnxruntime-android"
 
   - package-ecosystem: github-actions
     directory: "/"

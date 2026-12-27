@@ -28,7 +28,7 @@ internal data class ModelFile(val name: String, val url: String, val bytes: Long
  * Whisper by OpenAI (MIT licence), converted for sherpa-onnx (Apache-2.0), with the Silero voice
  * detector (MIT). It understands about 100 languages and runs on any 64-bit or 32-bit ARM phone.
  */
-internal enum class TranscriptModel(val id: String, val label: String, private vararg val own: ModelFile) {
+internal enum class TranscriptModel(val id: String, val label: String, val encoder: ModelFile, val decoder: ModelFile, val tokens: ModelFile) {
     BASE("whisper-base-int8", "Standard",
         ModelFile("base-encoder.int8.onnx", base("base-encoder.int8.onnx"), 29_120_534L,
             "0b8fb1304b6109976038efff5ace81720e00386f3ff6b54ee8c75291ca0a1e11"),
@@ -42,15 +42,9 @@ internal enum class TranscriptModel(val id: String, val label: String, private v
         ModelFile("tiny-decoder.int8.onnx", tiny("tiny-decoder.int8.onnx"), 89_855_401L,
             "d2fece8dd42771f1df975c6c0445770d0c292bf7547c2cae04a6c0cc57540925"),
         ModelFile("tiny-tokens.txt", tiny("tiny-tokens.txt"), 816_730L,
-            gitBlob = "a4edf0b719c10d28cd83f8c294449f99ff5d5dc0")),
-    /** Trained for VREC and imported by the person: it is not published, so it is never downloaded. */
-    KREOL("kreol-ctc-int8", "Kreol Morisien");
+            gitBlob = "a4edf0b719c10d28cd83f8c294449f99ff5d5dc0"));
 
-    val encoder: ModelFile get() = own[0]
-    val decoder: ModelFile get() = own[1]
-    val tokens: ModelFile get() = own[2]
-    /** What has to be downloaded. */
-    val files: List<ModelFile> get() = own.toList() + VOICE
+    val files: List<ModelFile> get() = listOf(encoder, decoder, tokens, VOICE)
     val totalBytes: Long get() = files.sumOf { it.bytes }
 
     companion object {
@@ -61,9 +55,6 @@ internal enum class TranscriptModel(val id: String, val label: String, private v
 
         /** The larger model writes better but needs about half a gigabyte while it works. */
         fun forMemory(totalBytes: Long): TranscriptModel = if (totalBytes >= 3_500_000_000L) BASE else TINY
-
-        /** The Kreol model takes about a gigabyte while it works, next to the recorder: 6 GB phones and up. */
-        fun kreolFits(totalBytes: Long, is64Bit: Boolean): Boolean = is64Bit && totalBytes >= 5_000_000_000L
 
         fun byId(id: String?): TranscriptModel? = entries.firstOrNull { it.id == id }
     }
@@ -77,7 +68,7 @@ private fun tiny(name: String) =
 
 /** Languages worth offering by name. Automatic handles the rest, and calls that mix languages. */
 internal enum class SpokenLanguage(val code: String, val label: String) {
-    AUTO("", "Automatic"), KREOL("mfe", "Kreol Morisien (beta)"), ENGLISH("en", "English"), FRENCH("fr", "French"), HINDI("hi", "Hindi"),
+    AUTO("", "Automatic"), ENGLISH("en", "English"), FRENCH("fr", "French"), HINDI("hi", "Hindi"),
     TAMIL("ta", "Tamil"), URDU("ur", "Urdu"), MANDARIN("zh", "Mandarin"), SPANISH("es", "Spanish"),
     PORTUGUESE("pt", "Portuguese"), GERMAN("de", "German"), ITALIAN("it", "Italian"), ARABIC("ar", "Arabic");
 

@@ -21,12 +21,6 @@ object TranscriptStore {
     fun write(context: Context, audio: File, transcript: Transcript): Boolean =
         writeText(fileFor(context, audio.name), transcript.toJson())
 
-    /** Saves a corrected line, unless the transcript has changed since [shown]. */
-    fun correct(context: Context, audio: File, shown: Transcript, index: Int, text: String): Boolean {
-        if (read(context, audio) != shown) return false
-        return write(context, audio, shown.corrected(index, text)).also { if (it) Transcripts.announce(context) }
-    }
-
     fun delete(context: Context, audioName: String) {
         AtomicFile(fileFor(context, audioName)).delete()
         TranscriptQueue.remove(context, audioName)

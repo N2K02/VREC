@@ -181,31 +181,6 @@ finished 20260101_100000_OUT.ogg || fail "The long transcript never finished"
 [ "$KILLED" = yes ] || fail "The speech process was never interrupted"
 transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
 python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
-
-# Kreol: the imported files, the runtime library and the decoder in the minified app. The real model is
-# private, so a tiny one stands in for it that always writes the same words.
-adb shell am force-stop "$PKG"
-KREOL=$DATA/files/speech-model/kreol-ctc-int8
-adb shell "mkdir -p $KREOL; cp $DATA/files/speech-model/whisper-*/silero_vad.onnx $KREOL/"
-for f in model.int8.onnx tokens.txt; do adb push "$HERE/kreol-check/$f" "$KREOL/$f" >/dev/null; done
-adb shell "chown -R $OWNER:$OWNER $KREOL; restorecon -R $KREOL"
-adb shell "sed -i -e '/transcripts_language/d' -e 's#</map>#<string name=\"transcripts_language\">mfe</string></map>#' $DATA/shared_prefs/vrec.xml; chown $OWNER:$OWNER $DATA/shared_prefs/vrec.xml; restorecon $DATA/shared_prefs/vrec.xml"
-adb push "$WORK/20260101_090000_IN.ogg" "$REC/20260101_110000_IN.ogg" >/dev/null
-adb shell "chown $OWNER:ext_data_rw $REC/20260101_110000_IN.ogg; chmod 660 $REC/20260101_110000_IN.ogg"
-ask "11:00"
-ui tap "Write" 15 || true   # It can already be on its way.
-for _ in $(seq 60); do finished 20260101_110000_IN.ogg && break; sleep 1; done
-finished 20260101_110000_IN.ogg || fail "The Kreol transcript never finished"
-transcript 20260101_110000_IN.ogg | grep '"model":"kreol-ctc-int8"' | grep "Mo pe ale" >/dev/null || fail "The Kreol transcript is wrong"
-ui wait "Correct mistakes" 20 || fail "The Kreol transcript can't be corrected"
-shot kreol-details
-adb shell am force-stop "$PKG"; open_app
-ui tap "Settings" 15 || fail "No Settings"
-ui tap "Transcripts" 15 || fail "No Transcripts page"
-ui wait "Kreol model" 20 || fail "Settings does not show the Kreol model"
-shot kreol-settings
-alive "After Kreol"
-
 adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; shot recordings
 MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ && !seen {print $3; seen=1}' || true)
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"

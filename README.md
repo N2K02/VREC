@@ -94,18 +94,11 @@ only quote the call: VRec never writes a sentence nobody said.
   on a hot phone, and it works in a process of its own so it can't disturb the
   recorder. Switch **Automatic** off to ask for transcripts one by one.
 - **Languages.** Whisper understands about 100 languages and calls that mix them.
-  English and French work best.
-- **Kreol Morisien (beta).** Whisper doesn't know it, so it has a model of its own. That model
-  isn't published: choose the language, then import `model.int8.onnx`, `tokens.txt` and
-  `kreol-words.lm` from your own files. It needs a 64-bit phone with 6 GB of memory. On phone
-  calls about half of the words can still be wrong.
-- **Corrections.** Tap **Correct mistakes** under a transcript to put a line right. Corrected
-  Kreol lines can be saved with their sound, in a file you choose, to train a better model.
+  English and French work best. Mauritian Creole isn't one of them, so expect mistakes there.
 - Deleting a recording for good erases its transcript too.
 
 Built with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
-[Whisper](https://github.com/openai/whisper) (MIT),
-[ONNX Runtime](https://github.com/microsoft/onnxruntime) (MIT) and
+[Whisper](https://github.com/openai/whisper) (MIT) and
 [Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
 
 ## Reference and inspiration

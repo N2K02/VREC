@@ -37,13 +37,7 @@ android {
         }
     }
     // Compressed in the APK, so an update downloads about half as much.
-    packaging {
-        jniLibs {
-            useLegacyPackaging = true
-            // The Kreol model only runs on 64-bit phones, so 32-bit ones don't carry its library.
-            excludes += listOf("lib/armeabi-v7a/libonnxruntime.so", "lib/armeabi-v7a/libonnxruntime4j_jni.so")
-        }
-    }
+    packaging { jniLibs { useLegacyPackaging = true } }
 
     buildFeatures {
         buildConfig = true
@@ -110,9 +104,6 @@ dependencies {
     implementation("org.conscrypt:conscrypt-android:2.9.0")
     // Speech recognition on the phone itself (Apache-2.0). Nothing is sent anywhere.
     implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:1.13.8@aar")
-    // Runs the imported Kreol model (MIT). Newer versions carry telemetry and ask for internet
-    // access, which VREC promises not to have: read the library's manifest before changing this.
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
     debugImplementation("androidx.compose.ui:ui-tooling")
