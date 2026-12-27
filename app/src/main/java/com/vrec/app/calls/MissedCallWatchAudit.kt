@@ -12,6 +12,14 @@ internal object MissedCallWatchAudit {
     fun missedSince(since: Long, lastOffHook: Long, callStarts: List<Long>): Boolean =
         since > 0 && callStarts.any { it >= since + 2_000L && it > lastOffHook + 2_000L }
 
+    /** Off-hook does not record call start, so we cannot claim coverage before
+     * the latest callback (including older calls obscured by a later success). */
+    fun coverageDescription(missed: Boolean?): String = when (missed) {
+        true -> "A call was logged after the last observed callback; earlier coverage is unknown"
+        false -> "No later calls found after the last observed callback or watcher startup; earlier coverage is unknown"
+        null -> "Call log coverage not checked"
+    }
+
     fun recentCellularCalls(context: Context, since: Long): List<Long>? {
         if (context.checkSelfPermission(Manifest.permission.READ_CALL_LOG) != PackageManager.PERMISSION_GRANTED)
             return null

@@ -73,8 +73,33 @@ remain user-controlled.
   ADB session.
 - Same-boot TLS port reuse and automatic rediscovery when a cached port
   changes, subject to Android authorization.
-- Settings diagnostics, logs, updates, and a Quit action that stops VRec-owned
+- **Record** on Home also works for a call that was already running when Android
+  restarted VRec, and says plainly why it can't record when it can't.
+- Settings diagnostics, updates, and a Quit action that stops VRec-owned
   background recovery until the app is opened again.
+
+## Transcripts, made on the phone
+
+Turn on **Settings → Transcripts** and VRec writes down what was said in each
+recording, so calls can be read and searched. Each transcript starts with key
+points, things to follow up, and the amounts, numbers and times mentioned. These
+only quote the call: VRec never writes a sentence nobody said.
+
+- **Nothing is sent anywhere.** Speech recognition runs on the phone and works in
+  airplane mode. The only use of the internet is one download of the speech model
+  (about 155 MB, or 100 MB on phones with less than 4 GB of memory), over Wi-Fi
+  unless you allow mobile data. Every file is checked against a fixed checksum.
+- **Automatic.** New calls are written down soon after they end, unless the battery
+  is low; older recordings while the phone charges. It never runs during a call or
+  on a hot phone, and it works in a process of its own so it can't disturb the
+  recorder. Switch **Automatic** off to ask for transcripts one by one.
+- **Languages.** Whisper understands about 100 languages and calls that mix them.
+  English and French work best. Mauritian Creole isn't one of them, so expect mistakes there.
+- Deleting a recording for good erases its transcript too.
+
+Built with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
+[Whisper](https://github.com/openai/whisper) (MIT) and
+[Silero VAD](https://github.com/snakers4/silero-vad) (MIT).
 
 ## Reference and inspiration
 

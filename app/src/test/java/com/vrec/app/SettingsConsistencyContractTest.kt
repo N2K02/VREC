@@ -22,9 +22,10 @@ class SettingsConsistencyContractTest {
             source.contains("CONNECTION(\"Connection\"") && source.contains("Icons.Rounded.SettingsInputAntenna"))
         assertTrue("Shizuku settings must keep their own permission flow", source.contains("ShizukuSettingsPage()"))
         assertTrue("ADB Settings must keep the shared core",
-            source.contains("dev.n2k02.adb.core.AdbConnectionSettingsPage("))
+            source.contains("VrecAdbOptions(") && source.contains("SharedAdbHostAdapter.core(context).setOption(option, enabled)"))
         assertTrue("No secondary setup wizard in Settings", !source.contains("AdbSetupProgressCard("))
-        assertTrue("Connection has guided test and safe diagnostic copy",
-            source.contains("SettingsDestination.TEST_RECORDING") && source.contains("CopyConnectionStatusButton()"))
+        assertTrue("Connection retains permission and status diagnostics without the guided test",
+            !source.contains("TEST_RECORDING") && source.contains("PermissionDashboardCard()") &&
+                source.contains("CopyConnectionStatusButton()"))
     }
 }

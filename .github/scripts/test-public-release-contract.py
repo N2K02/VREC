@@ -3,6 +3,7 @@
 from pathlib import Path
 import re
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -37,9 +38,63 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertNotIn('pull_request_target', build)
         self.assertIn(
             "github.event_name != 'pull_request' || "
-            "github.event.pull_request.head.repo.full_name == github.repository",
+            "(github.event.pull_request.head.repo.full_name == github.repository",
             build,
         )
+
+    def test_bot_pr_uses_non_publishing_validation(self):
+        workflows = ROOT / '.github/workflows'
+        build = (workflows / 'build.yml').read_text()
+        verify = (workflows / 'validate-pr.yml').read_text()
+        release_gate = re.search(r"(?m)^  build:\n(?:    [^\n]+\n)*?    if: ([^\n]+)", build).group(1)
+        self.assertIn("github.event.pull_request.head.repo.full_name == github.repository", release_gate)
+        self.assertIn("github.actor != 'dependabot[bot]'", release_gate)
+        self.assertIn("!startsWith(github.event.pull_request.head.ref, 'dependabot/')", release_gate)
+        self.assertRegex(verify, r"(?m)^  pull_request:$")
+        self.assertRegex(verify, r"(?m)^  contents: read$")
+        self.assertRegex(verify, r"(?m)^  packages: read$")
+        self.assertNotIn("contents: write", verify)
+        self.assertNotIn("secrets.SIGNING_", verify)
+        self.assertNotIn("secrets.ANDROID_SIGNING_", verify)
+        self.assertNotIn("gh release", verify)
+        self.assertIn("testDebugUnitTest", verify)
+        self.assertIn("assembleDebug", verify)
+
+    def test_telecom_observer_only_enabled_on_supported_android(self):
+        main = ROOT / 'app/src/main'
+        manifest = ET.parse(main / 'AndroidManifest.xml')
+        android = '{http://schemas.android.com/apk/res/android}'
+        tools = '{http://schemas.android.com/tools}'
+        service = next(s for s in manifest.findall('./application/service')
+                       if s.get(android + 'name') == '.calls.VrecInCallService')
+        self.assertEqual(service.get(android + 'enabled'), '@bool/vrec_in_call_service_enabled')
+        self.assertEqual(service.get(android + 'permission'), 'android.permission.BIND_INCALL_SERVICE')
+        self.assertEqual(service.get(tools + 'targetApi'), '31')
+        for subdir, enabled in [('values', 'false'), ('values-v31', 'true')]:
+            resources = ET.parse(main / 'res' / subdir / 'calls.xml')
+            node = resources.find("./bool[@name='vrec_in_call_service_enabled']")
+            self.assertIsNotNone(node)
+            self.assertEqual(node.text, enabled)
+
+    def test_navigation_icons_are_qualified_for_api_27(self):
+        res = ROOT / 'app/src/main/res'
+        item = "./style/item[@name='android:windowLightNavigationBar']"
+        for qualifier, light_icons in [('values', 'true'), ('values-night', 'false')]:
+            self.assertIsNone(ET.parse(res / qualifier / 'themes.xml').find(item))
+            modern = ET.parse(res / (qualifier + '-v27') / 'themes.xml').find(item)
+            self.assertIsNotNone(modern)
+            self.assertEqual(modern.text, light_icons)
+
+    def test_platform_api_guards_preserve_legacy_paths(self):
+        java = ROOT / 'app/src/main/java/com/vrec/app'
+        metadata = (java / 'calls/CallMetadataResolver.kt').read_text()
+        self.assertIn('if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)', metadata)
+        self.assertIn('else PlatformPeople(null, emptyList())', metadata)
+        self.assertIn('extras.getBundle("android.callPersonCompat")', metadata)
+        self.assertIn('@RequiresApi(Build.VERSION_CODES.P)', metadata)
+        shell = (java / 'experimental/daemon/ExperimentalCaptureDaemon.kt').read_text()
+        self.assertIn('@RequiresApi(Build.VERSION_CODES.Q)', shell)
+        self.assertIn('if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&', shell)
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]

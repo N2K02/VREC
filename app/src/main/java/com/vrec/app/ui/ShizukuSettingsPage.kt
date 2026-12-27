@@ -2,7 +2,6 @@ package com.vrec.app.ui
 
 import android.content.Intent
 import android.net.Uri
-import android.content.pm.PackageManager
 import android.os.Process
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -19,41 +18,16 @@ import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.adb.LocalAdbMiddleware
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
 import com.vrec.app.experimental.adb.ShizukuPermissionSetup
-import rikka.shizuku.Shizuku
 
 /** Identical Shizuku connection screen in N2K02 apps; no cached grant is trusted. */
 @Composable
 fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val context = LocalContext.current
     var revision by remember { mutableIntStateOf(0) }
-    DisposableEffect(Unit) {
-        val received = Shizuku.OnBinderReceivedListener {
-            revision++
-            ShizukuPermissionSetup.resumeAuthorizedSetup(context)
-        }
-        val dead = Shizuku.OnBinderDeadListener { revision++ }
-        val granted = Shizuku.OnRequestPermissionResultListener { _, _ -> revision++ }
-        Shizuku.addBinderReceivedListenerSticky(received)
-        Shizuku.addBinderDeadListener(dead)
-        Shizuku.addRequestPermissionResultListener(granted)
-        onDispose {
-            Shizuku.removeBinderReceivedListener(received)
-            Shizuku.removeBinderDeadListener(dead)
-            Shizuku.removeRequestPermissionResultListener(granted)
-        }
-    }
-    val resumeTick = rememberOnResumeTick()
-    val state = remember(revision, resumeTick) {
-        val alive = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-        val allowed = alive && runCatching {
-            Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED
-        }.getOrDefault(false)
-        val uid = if (allowed) runCatching { Shizuku.getUid() }.getOrNull() else null
-        Triple(alive, allowed, uid)
-    }
-    val connected = state.first
-    val allowed = state.second
-    val uid = state.third
+    val state = rememberShizukuStatus(resumeSetup = true, refresh = revision)
+    val connected = state.serverOnline
+    val allowed = state.permissionGranted
+    val uid = state.shellUid
     val ready = connected && allowed && uid == Process.SHELL_UID
     val recorderReady by ExperimentalCaptureDaemon.ready.collectAsState()
     val helperSetupBusy by AdbForegroundSetup.busy.collectAsState()
@@ -118,7 +92,10 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth()
                     ) { Text("Shizuku setup guide") }
                 }
-                OutlinedButton(onClick = { revision++ }, modifier = Modifier.fillMaxWidth()) {
+                OutlinedButton(onClick = {
+                    revision++
+                    ShizukuPermissionSetup.resumeAuthorizedSetup(context)
+                }, modifier = Modifier.fillMaxWidth()) {
                     Text("Refresh connection status")
                 }
                 Text("Recording helper", style = MaterialTheme.typography.titleMedium)

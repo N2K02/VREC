@@ -145,8 +145,10 @@
         <!-- Android 12+ opt-in, non-UI observer; does not replace the user's dialer. -->
         <service
             android:name=".calls.VrecInCallService"
+            android:enabled="@bool/vrec_in_call_service_enabled"
             android:exported="true"
-            android:permission="android.permission.BIND_INCALL_SERVICE">
+            android:permission="android.permission.BIND_INCALL_SERVICE"
+            tools:targetApi="31">
             <intent-filter>
                 <action android:name="android.telecom.InCallService" />
             </intent-filter>
@@ -164,6 +166,13 @@
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
+
+        <!-- Writes transcripts on this phone, away from the process that records calls. -->
+        <service
+            android:name=".transcript.TranscriptService"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":transcribe" />
 
         <receiver
             android:name=".calls.CallControlReceiver"

@@ -55,6 +55,7 @@ object AdbLifecycle {
         // A boot receiver or WorkManager must not undo a deliberate Quit.
         if (AdbUserChoices.manuallyStopped(app) || ConnectionBackend.needsInitialChoice(app)) return
         quitting = false
+        ConnectionResilience.syncWatch(app)
         // Preserve automatic TLS discovery previously triggered in Application,
         // but only AFTER an authorized entry point (Activity or enabled boot
         // receiver) calls startBackground. Otherwise Application.onCreate would
@@ -115,6 +116,7 @@ object AdbLifecycle {
     @Synchronized fun configureWatchdog(context: Context, enabled: Boolean) {
         val app = context.applicationContext
         AdbUserChoices.setConnectionWatchdog(app, enabled)
+        ConnectionResilience.syncWatch(app)
         if (!enabled) {
             loop?.cancel()
             loop = null
@@ -222,6 +224,7 @@ object AdbLifecycle {
         catchingNonCancellation { AdbRecoveryWorker.cancel(app) }
             .onFailure { Log.w("ADB watchdog cancel unavailable", it) }
         quitting = true
+        ConnectionResilience.cancelWatch(app)
         loop?.cancel()
         loop = null
         callReconciliation?.cancel()

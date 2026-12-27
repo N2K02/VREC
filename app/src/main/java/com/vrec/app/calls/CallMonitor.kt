@@ -1,16 +1,20 @@
 package com.vrec.app.calls
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.telecom.Call
 import android.telecom.TelecomManager
+import android.telephony.TelephonyManager
 import com.vrec.app.experimental.daemon.ExperimentalCaptureDaemon
 import com.vrec.app.experimental.adb.ExperimentalRecording
 import com.vrec.app.experimental.adb.LocalAdbMiddleware
@@ -55,8 +59,11 @@ object CallMonitor {
         var nameSource: String = "unknown",
         var accountId: String? = null,
         var connectedAt: Long? = null,
+        var shellObservedAt: Long? = null,
         var mediaType: String? = null,
         var active: Boolean = false,
+        /** Found already in progress after this process restarted; the shell says which way it went. */
+        var recovered: Boolean = false,
     ) {
         val isVoip: Boolean get() = source == Source.VOIP_NOTIFICATION ||
             (source == Source.TELECOM && direction == CallDirection.VOIP)
@@ -187,6 +194,13 @@ object CallMonitor {
                 session.name = contact
                 session.nameSource = "contacts"
             }
+        }
+        if (voip && WhatsAppUnansweredCapture.isWhatsApp(packageName) &&
+            flow == CallDirection.OUTGOING && session.shellObservedAt == null &&
+            (state == Call.STATE_DIALING || state == Call.STATE_CONNECTING)) {
+            // Ringback capture may start before answer. Keep the early journal
+            // key when ACTIVE arrives so one call never looks like two candidates.
+            session.shellObservedAt = System.currentTimeMillis()
         }
         val wasActive = session.active
         // HOLD is not proof that a newly observed outgoing call was answered.
@@ -649,7 +663,7 @@ object CallMonitor {
     }
 
     private fun rememberShellIdentity(context: Context, session: Session) {
-        val started = session.connectedAt ?: return
+        val started = session.shellObservedAt ?: session.connectedAt ?: return
         val kind = if (session.isVoip) CallDirection.VOIP else session.direction
         if (kind == CallDirection.UNKNOWN) return
         ShellCallMetadataJournal.remember(context.applicationContext,
@@ -723,26 +737,54 @@ object CallMonitor {
         }
     }
 
+    /**
+     * Android can replace VRec's process in the middle of a call. The call's start was then
+     * announced to the old process only, so ask the phone itself whether a SIM call is still
+     * going on. Without this, Record stays unavailable until the next call.
+     */
+    @Synchronized
+    fun recoverLiveSimCall(context: Context): Boolean {
+        val app = context.applicationContext
+        if (sessions.isNotEmpty() || !Prefs.recordingEnabled(app)) return false
+        val permitted = app.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) ==
+            PackageManager.PERMISSION_GRANTED
+        val offHook = permitted && runCatching {
+            @Suppress("DEPRECATION")
+            app.getSystemService(TelephonyManager::class.java)?.callState ==
+                TelephonyManager.CALL_STATE_OFFHOOK
+        }.getOrDefault(false)
+        val audioMode = app.getSystemService(AudioManager::class.java)?.mode ?: AudioManager.MODE_NORMAL
+        if (!LiveCallRecoveryPolicy.isLiveSimCall(offHook, audioMode)) return false
+        val session = Session("sim-legacy", Source.SIM, active = true, recovered = true,
+            shellObservedAt = System.currentTimeMillis())
+        sessions[session.id] = session
+        // The shell helper has been following this call all along. Offer Record, never restart it.
+        autoAttempted.add(session.id)
+        refreshManualCallAvailability(app)
+        Log.i("Recovered a SIM call that was already in progress")
+        return true
+    }
+
     private fun requestManualSegment(context: Context, expectedSession: String?, again: Boolean) {
         val app = context.applicationContext
         modeScope.launch {
+            var problem: ManualStartProblem? = null
             val sessionId = synchronized(this@CallMonitor) {
-                if (!Prefs.recordingEnabled(app) || AdbFallbackNotice.enhancedActive.value) {
-                    null
-                } else {
-                    val candidates = sessions.values.filter {
-                        it.active && it.source != Source.MANUAL &&
-                            (!it.isVoip || Prefs.recordVoip(app)) &&
-                            (!again || it.id in suppressed) &&
-                            (expectedSession == null || it.id == expectedSession)
-                    }
-                    candidates.singleOrNull()?.id
+                recoverLiveSimCall(app)
+                val live = sessions.values.filter { it.active && it.source != Source.MANUAL }
+                val candidates = live.filter {
+                    (!it.isVoip || Prefs.recordVoip(app)) &&
+                        (!again || it.id in suppressed) &&
+                        (expectedSession == null || it.id == expectedSession)
                 }
+                problem = ManualStartPolicy.problem(Prefs.recordingEnabled(app),
+                    AdbFallbackNotice.enhancedActive.value, live.size, candidates.size)
+                if (problem == null) candidates.singleOrNull()?.id else null
             }
             if (sessionId == null) {
-                Log.w("Manual shell capture requires one unambiguous supported active call")
-                RecordingFailureNotice.warn(app,
-                    "Manual capture needs exactly one active supported call.")
+                val reason = problem ?: ManualStartProblem.NO_CALL
+                Log.w("Manual shell capture not started: " + reason.name)
+                RecordingFailureNotice.warn(app, reason.message)
                 return@launch
             }
             manualSegmentMutex.withLock {
@@ -757,7 +799,13 @@ object CallMonitor {
                     sessions[sessionId]?.let { Triple(it.packageName, it.direction, it.isVoip) }
                 } ?: return@withLock
                 val result = ExperimentalCaptureDaemon.startCurrentCall(app)
-                if (result.isSuccess && !com.vrec.app.experimental.daemon.ManualCaptureIdentityPolicy.matches(
+                val recoveredDirection = result.getOrNull()?.let {
+                    com.vrec.app.experimental.daemon.ManualCaptureIdentityPolicy.simDirection(it)
+                }?.takeIf {
+                    synchronized(this@CallMonitor) { sessions[sessionId]?.recovered == true }
+                }
+                if (result.isSuccess && recoveredDirection == null &&
+                    !com.vrec.app.experimental.daemon.ManualCaptureIdentityPolicy.matches(
                         result.getOrThrow(), expected.first, expected.second, expected.third)) {
                     Log.w("Manual shell start source did not match selected call; stopping segment")
                     stopUnexpectedManualStart(app, result.getOrThrow())
@@ -780,7 +828,14 @@ object CallMonitor {
                             suppressed.add(sessionId)
                             autoAttempted.add(sessionId)
                             recordingId = sessionId
-                            sessions[sessionId]?.let { rememberShellIdentity(app, it) }
+                            sessions[sessionId]?.let {
+                                if (recoveredDirection != null) {
+                                    it.direction = recoveredDirection
+                                    it.flowDirection = recoveredDirection
+                                    it.recovered = false
+                                }
+                                rememberShellIdentity(app, it)
+                            }
                             dismissCallControls(app)
                         }
                     }
@@ -788,7 +843,7 @@ object CallMonitor {
                 } else {
                     Log.w("Manual shell recording was not confirmed")
                     RecordingFailureNotice.warn(app,
-                        "Manual recording did not start. Check helper readiness and Android permissions.")
+                        ManualStartPolicy.notConfirmed(ExperimentalCaptureDaemon.ready.value))
                 }
             }
         }
@@ -936,9 +991,6 @@ object CallMonitor {
             dismissOverlay(context)
             sawRinging = false
             pendingIncomingNumber = null
-            if (AdbFallbackNotice.enhancedActive.value) {
-                RecordingService.stop(context.applicationContext, System.currentTimeMillis())
-            }
         }
         val appContext = context.applicationContext
         modeScope.launch {
@@ -950,8 +1002,7 @@ object CallMonitor {
                 // ADB setup when Enhanced ADB was chosen. No external Termux.
                 // If Android has never authorized adbd, explain the necessary
                 // system step; never treat the app UID as shell UID 2000.
-                if (Prefs.recordingEnabled(appContext) &&
-                    true) {
+                if (Prefs.recordingEnabled(appContext)) {
                     LocalAdbMiddleware.setup(appContext)
                 }
                 var applied = false

@@ -15,5 +15,8 @@
     <init>();
 }
 
+# The speech library reads these classes and their fields by name from native code.
+-keep class com.k2fsa.sherpa.onnx.** { *; }
+
 # Shizuku loads this class and invokes its no-argument constructor in the shell process.
 -keep class com.vrec.app.shizuku.ShizukuShellService { public <init>(); *; }

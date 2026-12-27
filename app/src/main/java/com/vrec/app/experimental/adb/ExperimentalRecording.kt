@@ -141,7 +141,11 @@ object ExperimentalRecording {
     }
 
     /** Verify the authorized Shizuku session before bootstrapping the detached recorder. */
-    internal suspend fun connectShizuku(context: Context, automatic: Boolean): Result<Unit> {
+    internal suspend fun connectShizuku(
+        context: Context,
+        automatic: Boolean,
+        manualRepair: Boolean = !automatic,
+    ): Result<Unit> {
         val app = context.applicationContext
         if (ConnectionBackend.active != ConnectionBackend.SHIZUKU ||
             AdbLifecycle.quitting || status.value.busy) {
@@ -157,7 +161,7 @@ object ExperimentalRecording {
             }
             status.value = Status(busy = true, connected = true, shellUid = 2000,
                 activeTransport = "Shizuku", message = "Starting recording helper…")
-            val result = startHelperTyped(app, manualRepair = !automatic)
+            val result = startHelperTyped(app, manualRepair = manualRepair)
             if (!automatic && result.isSuccess) {
                 app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE).edit()
                     .putBoolean(VERIFIED_SHIZUKU_KEY, true).apply()

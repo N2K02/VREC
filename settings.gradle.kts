@@ -12,6 +12,14 @@ dependencyResolutionManagement {
         google()
         mavenCentral()
         maven { url = uri("https://jitpack.io") }
+        // sherpa-onnx publishes its Android library as a plain file. app/build.gradle.kts checks it.
+        ivy {
+            name = "SherpaOnnx"
+            url = uri("https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar")
+            patternLayout { artifact("[revision]/[module]-[revision].[ext]") }
+            metadataSources { artifact() }
+            content { includeGroup("com.k2fsa.sherpa.onnx") }
+        }
         run {
             val token = providers.environmentVariable("N2K02_PACKAGES_TOKEN").orNull
             require(!token.isNullOrBlank()) { "N2K02_PACKAGES_TOKEN is required" }

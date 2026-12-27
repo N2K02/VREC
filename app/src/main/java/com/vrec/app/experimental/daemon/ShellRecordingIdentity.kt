@@ -39,6 +39,13 @@ internal object ManualCaptureIdentityPolicy {
             expectedDirection in setOf(CallDirection.INCOMING, CallDirection.OUTGOING) &&
             actual.direction == expectedDirection
     }
+
+    /**
+     * Which way a SIM call went, from the authenticated shell's own file name. Used only for a
+     * call found already in progress, whose direction this process never saw; null for app calls.
+     */
+    fun simDirection(file: String): CallDirection? =
+        ShellRecordingIdentity.fromName(file)?.takeIf { it.appPackage == null }?.direction
 }
 
 /** Stable display labels when a VoIP app's package manager entry is not visible. */

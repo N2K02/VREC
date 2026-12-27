@@ -66,12 +66,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.SettingsInputAntenna
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
 import android.content.ClipData
 import android.content.ClipboardManager
 import com.vrec.app.BuildConfig
 import com.vrec.app.experimental.adb.AdbTransport
+import com.vrec.app.experimental.adb.SharedAdbHostAdapter
+import dev.n2k02.adb.core.AdbOption
+import dev.n2k02.adb.core.AdbTransportMode
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -86,9 +88,9 @@ internal enum class SettingsDestination(val title: String, val subtitle: String,
     RECORDING("Recording", "Automatic recording and silent files", Icons.Rounded.Mic),
     FLOATING_CONTROLS("Floating controls", "Small recording overlay", Icons.Rounded.Notifications),
     VOIP("VoIP", "Internet call recording", Icons.Rounded.Call),
-    CONNECTION("Connection", "Choose ADB or Shizuku, manage access, and test the recorder", Icons.Rounded.SettingsInputAntenna),
+    CONNECTION("Connection", "Choose ADB or Shizuku and manage access", Icons.Rounded.SettingsInputAntenna),
+    TRANSCRIPTS("Transcripts", "Read and search what was said, made on this phone", Icons.Rounded.Article),
     BACKUP("Backup & restore", "Save or restore an encrypted copy of your recordings", Icons.Rounded.Save),
-    TEST_RECORDING("Test recording", "Verify a recording saves and plays", Icons.Rounded.VerifiedUser),
     UPDATES("About & updates", "Version and update checks", Icons.Rounded.SystemUpdate),
 }
 
@@ -96,7 +98,7 @@ internal enum class SettingsDestination(val title: String, val subtitle: String,
 internal fun SettingsScreen(
     section: SettingsDestination?,
     onSectionChange: (SettingsDestination?) -> Unit,
-    pendingBackend: ConnectionBackend? = null,
+    switchingBackend: Boolean = false,
     onBackendChoice: (ConnectionBackend) -> Unit = {},
 ) {
     val updateStatus by LiveUpdater.controller.status.collectAsState()
@@ -134,7 +136,7 @@ internal fun SettingsScreen(
         if (section == null) {
             listOf(
                 SettingsDestination.RECORDING, SettingsDestination.FLOATING_CONTROLS,
-                SettingsDestination.VOIP, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
+                SettingsDestination.VOIP, SettingsDestination.TRANSCRIPTS, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
             ).forEach { destination ->
                 ListItem(
                     headlineContent = { Text(destination.title) },
@@ -265,14 +267,19 @@ internal fun SettingsScreen(
             }
         }
 
+        if (section == SettingsDestination.TRANSCRIPTS) TranscriptSettings(
+            card = { title, content -> SettingCard(title, content) },
+            toggle = { title, subtitle, checked, onChange -> ToggleRow(title, subtitle, checked, onChange) },
+        )
+
         if (section == SettingsDestination.CONNECTION) {
             val active = ConnectionBackend.active
             Text("Connection selection", style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold)
             ConnectionMethodCard(
-                selected = pendingBackend ?: active,
+                selected = active,
                 onSelect = onBackendChoice,
-                enabled = !methodLocked,
+                enabled = !methodLocked && !switchingBackend,
             )
             Text("Active: ${active.title}", style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -281,11 +288,14 @@ internal fun SettingsScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
-            if (pendingBackend != null) {
-                Text("To switch to ${pendingBackend.title}, tap Quit, then reopen VREC. Setup and recording stay on the current backend until safe shutdown completes.")
-            }
-            if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
+            if (switchingBackend) {
+                Text("Finishing recorder shutdown…")
+            } else if (ConnectionBackend.needsInitialChoice(context)) {
+                Text("Confirm the connection method before managing access.")
+            } else if (ConnectionBackend.active == ConnectionBackend.SHIZUKU) {
                 ShizukuSettingsPage()
+                Text("ADB pairing and USB debugging resilience for an external Shizuku server are managed by its host (LocalAdb or Shizuku).",
+                    style = MaterialTheme.typography.bodySmall)
             } else {
                 val networkAllowed = remember(resumeTick) {
                     !dev.n2k02.adb.core.AdbNetworkAccess.requiresPermission(context) ||
@@ -297,20 +307,9 @@ internal fun SettingsScreen(
                     }
                 }
                 LocalAdbHomeCard(recordingActive = methodLocked)
-                var advanced by rememberSaveable { mutableStateOf(false) }
-                TextButton(onClick = { advanced = !advanced }, modifier = Modifier.fillMaxWidth()) {
-                    Text(if (advanced) "Hide ADB settings" else "Advanced ADB settings")
-                }
-                if (advanced) {
-                val shared = remember(context.applicationContext) {
-                    com.vrec.app.experimental.adb.SharedAdbHostAdapter.core(context)
-                }
-                dev.n2k02.adb.core.AdbPageLifecycle(shared)
-                dev.n2k02.adb.core.AdbConnectionSettingsPage(
-                        adb = shared,
-                        accessibilityEnabled = remember(resumeTick) {
-                            VrecAccessibilityService.isEnabled(context)
-                        },
+                if (!methodLocked) {
+                    VrecAdbOptions(
+                        accessibilityEnabled = remember(resumeTick) { VrecAccessibilityService.isEnabled(context) },
                         onOpenAccessibility = {
                             context.startActivity(
                                 Intent(AndroidSettings.ACTION_ACCESSIBILITY_SETTINGS)
@@ -318,14 +317,16 @@ internal fun SettingsScreen(
                             )
                         },
                     )
+                    val shared by SharedAdbHostAdapter.session.collectAsState()
+                    com.vrec.app.experimental.adb.ConnectionResilienceCard(shared, resumeTick, enabled = !methodLocked)
+                } else {
+                    Text("ADB connection options are unavailable during a recording.", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            PermissionDashboardCard()
-            Button(
-                onClick = { onSectionChange(SettingsDestination.TEST_RECORDING) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text("Test recording") }
-            CopyConnectionStatusButton()
+            if (!switchingBackend) {
+                PermissionDashboardCard()
+                CopyConnectionStatusButton()
+            }
         }
 
         if (section == SettingsDestination.VOIP) SettingCard("VoIP") {
@@ -431,6 +432,61 @@ internal fun connectionStatusSummary(
         appendLine()
         appendLine("Shizuku server: ${if (shizukuServerOnline) "Online" else "Offline"}")
         append("Shizuku permission: ${if (shizukuPermissionGranted) "Granted" else "Not granted"}")
+    }
+}
+
+/**
+ * Shared ADB behavior is reached only by explicit controls here. The library's
+ * full page acquires an ADB page lease, which starts a retry on every visit.
+ */
+@Composable
+private fun VrecAdbOptions(accessibilityEnabled: Boolean, onOpenAccessibility: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val core by SharedAdbHostAdapter.session.collectAsState()
+    val transportState = core?.let { it.state.collectAsState().value }
+    var changeNote by remember { mutableStateOf("") }
+    var autoPair by remember { mutableStateOf(AdbUserChoices.autoPairCode(context)) }
+
+    @Composable
+    fun Option(option: AdbOption, title: String, detail: String, saved: Boolean) {
+        var checked by remember(option, saved) { mutableStateOf(saved) }
+        ToggleRow(title, detail, checked) { enabled ->
+            checked = enabled
+            if (option == AdbOption.AUTO_PAIR) autoPair = enabled
+            scope.launch { SharedAdbHostAdapter.core(context).setOption(option, enabled) }
+        }
+    }
+
+    SettingCard("Pairing & recovery") {
+        Option(AdbOption.AUTO_PAIR, "Auto-detect pairing code",
+            "Read only Android’s pairing dialog through Accessibility.", autoPair)
+        if (autoPair && !accessibilityEnabled) {
+            Text("Automatic pairing uses the Accessibility reader and Android’s pairing dialog.",
+                style = MaterialTheme.typography.bodySmall)
+            OutlinedButton(onClick = onOpenAccessibility) { Text("Enable Accessibility") }
+        }
+        HorizontalDivider()
+        Option(AdbOption.WATCHDOG, "Connection watchdog",
+            "Check connection health and recover when authorized.", AdbUserChoices.connectionWatchdog(context))
+        Option(AdbOption.START_ON_BOOT, "Start on boot",
+            "Try to restore the helper after restarting and unlocking.", AdbUserChoices.startOnBoot(context))
+    }
+    SettingCard("Connection & security") {
+        Option(AdbOption.RESTORE_AFTER_RESTART, "Restore after restart",
+            "Requires Android permission; never overrides a manual off setting.", AdbUserChoices.restoreAfterRestart(context))
+        Option(AdbOption.TCP_5555, "Keep ADB without Wi-Fi (TCP/5555)",
+            "TCP/5555 may be reachable from your network. Disable it when not needed.", AdbUserChoices.tcpMode(context))
+        if (transportState?.connected == true && transportState.transport == AdbTransportMode.LOCAL_TCP_5555) {
+            OutlinedButton(onClick = {
+                scope.launch {
+                    val ok = core?.disableTcp() == true
+                    changeNote = if (ok) "TCP/5555 shutdown requested"
+                        else "Could not confirm shutdown. Verify in Android Settings."
+                }
+            }, modifier = Modifier.fillMaxWidth()) { Text("Disable TCP/5555") }
+        }
+        if (changeNote.isNotBlank()) Text(changeNote, style = MaterialTheme.typography.bodySmall)
     }
 }
 

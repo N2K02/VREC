@@ -22,8 +22,5 @@ class RecordingQuickTileSafetyContractTest {
         val screen = read("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt")
         assertTrue(screen.contains("catch (cancelled: kotlinx.coroutines.CancellationException)"))
         assertTrue(screen.contains("Could not check the recorder. Check the selected connection and retry."))
-        val guided = read("app/src/main/java/com/vrec/app/ui/GuidedTestCallPage.kt")
-        assertTrue(guided.contains("catch (cancelled: CancellationException)"))
-        assertTrue(guided.contains("throw cancelled"))
     }
 }

@@ -19,7 +19,7 @@ internal data class ShizukuHomeStatus(
 )
 
 @Composable
-internal fun rememberShizukuStatus(resumeSetup: Boolean = false): ShizukuHomeStatus {
+internal fun rememberShizukuStatus(resumeSetup: Boolean = false, refresh: Int = 0): ShizukuHomeStatus {
     val context = LocalContext.current
     val resumeTick = rememberOnResumeTick()
     var revision by remember { mutableIntStateOf(0) }
@@ -39,7 +39,7 @@ internal fun rememberShizukuStatus(resumeSetup: Boolean = false): ShizukuHomeSta
             Shizuku.removeRequestPermissionResultListener(granted)
         }
     }
-    return remember(revision, resumeTick) {
+    return remember(revision, resumeTick, refresh) {
         val online = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
         val permission = online && runCatching {
             Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED

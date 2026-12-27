@@ -6,7 +6,9 @@ import android.app.Person
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Bundle
 import android.provider.ContactsContract
+import androidx.annotation.RequiresApi
 import java.text.Normalizer
 import java.util.Locale
 
@@ -81,14 +83,10 @@ object CallMetadataResolver {
 
     fun fromNotification(context: Context, notification: Notification, thirdParty: Boolean = false): CallerMetadata? {
         val extras = notification.extras ?: return null
-        val person: Person? = runCatching {
-            if (Build.VERSION.SDK_INT >= 33)
-                extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
-            else {
-                @Suppress("DEPRECATION")
-                extras.getParcelable< Person >(Notification.EXTRA_CALL_PERSON)
-            }
-        }.getOrNull()
+        val peopleDetails = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P)
+            readPlatformPeople(extras) else PlatformPeople(null, emptyList())
+        val person = peopleDetails.caller
+        val people = peopleDetails.people
         val compat = extras.getBundle("android.callPersonCompat")
         val uriNumber = person?.uri?.takeIf { it.startsWith("tel:", true) }
             ?.substring(4)
@@ -96,27 +94,17 @@ object CallMetadataResolver {
             ?: extras.getCharSequence(Notification.EXTRA_TITLE_BIG)?.toString()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString()
         val bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString()
-        val people = runCatching {
-            if (Build.VERSION.SDK_INT >= 28) {
-                if (Build.VERSION.SDK_INT >= 33)
-                    extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
-                else {
-                    @Suppress("DEPRECATION")
-                    extras.getParcelableArrayList<Person>(Notification.EXTRA_PEOPLE_LIST)
-                }
-            } else null
-        }.getOrNull().orEmpty()
-        val names = listOf(person?.name?.toString(), compat?.getCharSequence("name")?.toString()) +
-            people.map { it.name?.toString() } + listOf(title, text, bigText)
-        val numbers = listOf(uriNumber, person?.name?.toString(),
+        val names = listOf(person?.name, compat?.getCharSequence("name")?.toString()) +
+            people.map { it.name } + listOf(title, text, bigText)
+        val numbers = listOf(uriNumber, person?.name,
             compat?.getString("uri")?.takeIf { it.startsWith("tel:", true) },
             compat?.getCharSequence("name")?.toString()) +
-            people.flatMap { listOf(it.uri?.removePrefix("tel:"), it.name?.toString()) } +
+            people.flatMap { listOf(it.uri?.removePrefix("tel:"), it.name) } +
             listOf(title, text, bigText)
         val directNumbers = VoipIdentityPolicy.numbers(numbers.filterNotNull())
         val number = if (thirdParty) directNumbers.singleOrNull() else directNumbers.firstOrNull()
-        val appNames = listOf(title, person?.name?.toString(), compat?.getCharSequence("name")?.toString()) +
-            people.map { it.name?.toString() }
+        val appNames = listOf(title, person?.name, compat?.getCharSequence("name")?.toString()) +
+            people.map { it.name }
         val name = (if (thirdParty) appNames.firstNotNullOfOrNull(::cleanAppName)
             else names.firstNotNullOfOrNull(::cleanName))
             ?: if (number == null && names.any(::privateCallerLabel)) "Private number" else null
@@ -124,6 +112,28 @@ object CallMetadataResolver {
         val metadata = CallerMetadata(name, number, "notification",
             originalCallerName = name.takeIf { thirdParty }, phoneNumbers = directNumbers)
         return if (thirdParty) metadata else resolve(context, metadata)
+    }
+
+    // Keep Android-28 platform objects inside the guarded reader; downstream
+    // caller selection also works with legacy Bundle and notification text.
+    private data class PersonDetails(val name: String?, val uri: String?)
+    private data class PlatformPeople(val caller: PersonDetails?, val people: List<PersonDetails>)
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    @Suppress("DEPRECATION")
+    private fun readPlatformPeople(extras: Bundle): PlatformPeople {
+        val caller = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                extras.getParcelable(Notification.EXTRA_CALL_PERSON, Person::class.java)
+            else extras.getParcelable<Person>(Notification.EXTRA_CALL_PERSON)
+        }.getOrNull()?.let { PersonDetails(it.name?.toString(), it.uri) }
+        val people = runCatching {
+            val platformPeople = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU)
+                extras.getParcelableArrayList(Notification.EXTRA_PEOPLE_LIST, Person::class.java)
+            else extras.getParcelableArrayList<Person>(Notification.EXTRA_PEOPLE_LIST)
+            platformPeople.orEmpty().map { PersonDetails(it.name?.toString(), it.uri) }
+        }.getOrNull().orEmpty()
+        return PlatformPeople(caller, people)
     }
 
     /** The caller gates labels to an active call screen; third-party names are never contact-matched. */

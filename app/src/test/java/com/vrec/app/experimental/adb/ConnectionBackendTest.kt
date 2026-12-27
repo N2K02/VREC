@@ -42,11 +42,12 @@ class ConnectionBackendTest {
         assertFalse(backend.contains("AdbPairing"))
     }
 
-    @Test fun stagedSwitchUsesSaveableStateButActiveChoiceStillWaitsForQuit() {
+    @Test fun switchingRequestsShutdownWithoutWritingTheSelectionFromTheScreen() {
         val activity = source("MainActivity.kt")
-        assertTrue(activity.contains("var pendingBackend by rememberSaveable"))
-        val stage = activity.substringAfter("onBackendChoice = ").substringBefore("Screen.UPDATE")
-        assertFalse(stage.contains("activateAfterQuit"))
+        assertTrue(activity.contains("onBackendChoice = { activity?.requestSafeShutdown(it) }"))
+        assertTrue(activity.contains("nextBackend == ConnectionBackend.active"))
+        assertTrue(activity.contains("shutdownBusy.compareAndSet(false, true)"))
+        assertFalse(activity.contains("pendingBackend"))
     }
 
     @Test fun shizukuSetupAndRecoveryNeverFallThroughIntoAdb() {
@@ -65,9 +66,12 @@ class ConnectionBackendTest {
 
     @Test fun switchingIsAfterConfirmedQuitAndShellCommandsHaveNoFallback() {
         val activity = source("MainActivity.kt")
-        val quit = activity.substringAfter("val selectedForNextOpen").substringBefore("catch (cancelled:")
+        val quit = activity.substringAfter("internal fun requestSafeShutdown").substringBefore("catch (cancelled:")
         assertTrue(quit.indexOf("if (!stopped)") in 1 until quit.indexOf("AdbLifecycle.quit(app)"))
         assertTrue(quit.indexOf("AdbLifecycle.quit(app)") in 1 until quit.indexOf("ConnectionBackend.activateAfterQuit"))
+        assertTrue(quit.indexOf("ExperimentalCaptureDaemon.pending(app).isEmpty()") in
+            1 until quit.indexOf("ExperimentalCaptureDaemon.quit(app)"))
+        assertTrue(quit.indexOf("ConnectionBackend.activateAfterQuit") in 1 until quit.indexOf("backendRelaunch.request()"))
         val transport = source("experimental/adb/AdbTransport.kt").substringAfter("suspend fun exec")
             .substringBefore("suspend fun switchToTcpip")
         assertTrue(transport.contains("ConnectionBackend.ADB -> existing().execVerified"))
