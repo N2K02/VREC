@@ -137,6 +137,10 @@ class KreolTest {
         assertTrue("Import" in TranscriptLabels.waiting(false, TranscriptTurn.NOW, 0f, kreol = true))
     }
 
+    @Test fun defaultFolderIsAValidDriveId() {
+        assertNotNull(KreolLink.parse("https://drive.google.com/drive/folders/${KreolLink.DEFAULT_FOLDER}"))
+    }
+
     @Test fun onlyDriveFolderLinksAreAccepted() {
         val id = "1AbCdEfGhIjKlMnOpQrStUvWxYz_-012345"
         listOf("https://drive.google.com/drive/folders/$id", " https://drive.google.com/drive/folders/$id?usp=sharing\n",

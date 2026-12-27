@@ -457,7 +457,8 @@ private fun KreolCard(card: @Composable (title: String, content: @Composable () 
 @Composable
 private fun KreolLinkDialog(onClose: () -> Unit) {
     val context = LocalContext.current
-    var link by remember { mutableStateOf(KreolLink.folder(context)?.let { "https://drive.google.com/drive/folders/$it" }.orEmpty()) }
+    val saved = KreolLink.folder(context)
+    var link by remember { mutableStateOf("https://drive.google.com/drive/folders/$saved") }
     val folder = KreolLink.parse(link)
     AlertDialog(onDismissRequest = onClose,
         title = { Text("Google Drive folder") },

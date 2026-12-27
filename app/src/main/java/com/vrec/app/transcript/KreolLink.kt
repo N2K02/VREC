@@ -26,8 +26,10 @@ import java.util.concurrent.TimeUnit
 internal object KreolLink {
     private const val LINK = "transcripts_kreol_folder"
     private const val VERSION = "transcripts_kreol_version_"
+    /** Editable default — change this if you move the model to a different folder. */
+    internal const val DEFAULT_FOLDER = "15SexISClW-PZeNVinkcRKmSOZZrtUO4s"
 
-    fun folder(context: Context): String? = Prefs.of(context).getString(LINK, null)
+    fun folder(context: Context): String? = Prefs.of(context).getString(LINK, null) ?: DEFAULT_FOLDER
     fun remember(context: Context, folder: String) = Prefs.of(context).edit().putString(LINK, folder).apply()
 
     fun version(context: Context, part: KreolPart): String? = Prefs.of(context).getString(VERSION + part.name, null)
