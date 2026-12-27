@@ -49,6 +49,8 @@ internal object KreolFiles {
 
 internal sealed interface ImportState {
     data object Idle : ImportState
+    /** A download from the person's link that can't go on right now. */
+    data object Waiting : ImportState
     data class Copying(val part: Float) : ImportState
     data class Done(val message: String) : ImportState
     data class Failed(val reason: String) : ImportState
@@ -83,7 +85,13 @@ internal object KreolImport {
         }
     }
 
-    @Synchronized fun cancel() { job?.cancel() }
+    @Synchronized fun cancel(context: Context) {
+        job?.cancel()
+        KreolLinkWorker.cancel(context)
+        if (current.value is ImportState.Copying || current.value == ImportState.Waiting) current.value = ImportState.Idle
+    }
+
+    internal fun report(state: ImportState) { current.value = state }
 
     /** What to tell the person once the chosen files are in. */
     fun message(found: Set<KreolPart>, missing: Set<KreolPart>): String = when {
@@ -128,6 +136,7 @@ internal object KreolImport {
             throw Refused("One of these files isn't a complete Kreol model file. Choose ${KreolFiles.MODEL}, ${KreolFiles.LETTERS} and ${KreolFiles.WORDS}.")
         ready.forEach { (file, part) ->
             if (!file.renameTo(File(folder, part!!.fileName))) throw IOException("Could not keep ${part.fileName}")
+            KreolLink.setVersion(context, part, null)
         }
         return ready.mapNotNullTo(mutableSetOf()) { it.second }
     }

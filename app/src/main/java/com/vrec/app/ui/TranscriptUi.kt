@@ -59,6 +59,8 @@ import com.vrec.app.transcript.CallInsightsReader
 import com.vrec.app.transcript.ImportState
 import com.vrec.app.transcript.KreolFiles
 import com.vrec.app.transcript.KreolImport
+import com.vrec.app.transcript.KreolLink
+import com.vrec.app.transcript.KreolLinkWorker
 import com.vrec.app.transcript.KreolPart
 import com.vrec.app.transcript.ModelState
 import com.vrec.app.transcript.SpokenLanguage
@@ -157,7 +159,7 @@ internal object TranscriptLabels {
     /** What Settings says about the Kreol model, which is imported instead of downloaded. */
     fun kreol(missing: Set<KreolPart>, voiceReady: Boolean): String = when {
         KreolPart.MODEL in missing && KreolPart.LETTERS in missing ->
-            "Choose ${KreolFiles.MODEL}, ${KreolFiles.LETTERS} and ${KreolFiles.WORDS}, for example from Google Drive."
+            "Download it from your Google Drive folder, or import ${KreolFiles.MODEL}, ${KreolFiles.LETTERS} and ${KreolFiles.WORDS}."
         KreolPart.MODEL in missing -> "Still needed: ${KreolFiles.MODEL}."
         KreolPart.LETTERS in missing -> "Still needed: ${KreolFiles.LETTERS}."
         !voiceReady -> "Imported. Waiting for one 2 MB download."
@@ -351,7 +353,7 @@ internal fun TranscriptSettings(
     var ready by remember { mutableStateOf(TranscriptModelStore.ready(context)) }
     val kreol = language == SpokenLanguage.KREOL
     val importing by KreolImport.state.collectAsState()
-    LaunchedEffect(state, removed, language, importing is ImportState.Copying) { ready = withContext(Dispatchers.IO) { TranscriptModelStore.ready(context) } }
+    LaunchedEffect(state, removed, language, importing::class) { ready = withContext(Dispatchers.IO) { TranscriptModelStore.ready(context) } }
     fun change(action: () -> Unit) { scope.launch(Dispatchers.IO) { action() } }
 
     card("Calls into text") {
@@ -417,15 +419,21 @@ private fun KreolCard(card: @Composable (title: String, content: @Composable () 
             delay(2_000L)
         }
     }
+    var asking by remember { mutableStateOf(false) }
     val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { KreolImport.start(context, it) }
+    if (asking) KreolLinkDialog { asking = false }
     card("Kreol model") {
         val muted = MaterialTheme.colorScheme.onSurfaceVariant
         val missing = state?.first
         when {
             busy != null -> {
-                Text("Importing, ${(busy.part * 100).toInt()}%. Keep VREC open.", style = MaterialTheme.typography.bodyMedium)
+                Text("Getting the Kreol model, ${(busy.part * 100).toInt()}%.", style = MaterialTheme.typography.bodyMedium)
                 LinearProgressIndicator(progress = { busy.part }, modifier = Modifier.fillMaxWidth())
-                TextButton(onClick = { KreolImport.cancel() }) { Text("Cancel") }
+                TextButton(onClick = { KreolImport.cancel(context) }) { Text("Cancel") }
+            }
+            importing == ImportState.Waiting -> {
+                Text(if (Transcripts.mobileData(context)) "Waiting for the connection." else "Waiting for Wi-Fi.", style = MaterialTheme.typography.bodyMedium)
+                TextButton(onClick = { KreolImport.cancel(context) }) { Text("Cancel") }
             }
             missing != null -> {
                 Text(TranscriptLabels.kreol(missing, state?.second == true), style = MaterialTheme.typography.bodyMedium)
@@ -435,12 +443,40 @@ private fun KreolCard(card: @Composable (title: String, content: @Composable () 
                     else -> Unit
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text(if (KreolPart.MODEL in missing) "Import files" else "Import newer files") }
+                    OutlinedButton(onClick = { asking = true }) { Text(if (KreolPart.MODEL in missing) "Download from link" else "Check for a newer model") }
+                }
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { pick.launch(arrayOf("*/*")) }) { Text("Import files") }
                     if (KreolPart.MODEL !in missing) TextButton(onClick = onRemove) { Text("Remove") }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun KreolLinkDialog(onClose: () -> Unit) {
+    val context = LocalContext.current
+    var link by remember { mutableStateOf(KreolLink.folder(context)?.let { "https://drive.google.com/drive/folders/$it" }.orEmpty()) }
+    val folder = KreolLink.parse(link)
+    AlertDialog(onDismissRequest = onClose,
+        title = { Text("Google Drive folder") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(value = link, onValueChange = { link = it }, modifier = Modifier.fillMaxWidth(), maxLines = 4,
+                    label = { Text("Link to the folder") }, isError = link.isNotBlank() && folder == null)
+                Text("Anyone with the link must be able to open the folder. VREC keeps the link on this phone and only reads from it.",
+                    style = MaterialTheme.typography.bodySmall)
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = folder != null, onClick = {
+                KreolLink.remember(context, folder!!)
+                KreolLinkWorker.start(context)
+                onClose()
+            }) { Text("Download") }
+        },
+        dismissButton = { TextButton(onClick = onClose) { Text("Cancel") } })
 }
 
 /** Shown once there are corrected Kreol lines: they can train a better model. */

@@ -149,7 +149,7 @@ object Transcripts {
 
     /** Quit: nothing runs any more. What is waiting stays saved and goes on once VREC is opened. */
     fun rest(context: Context) {
-        KreolImport.cancel()
+        KreolImport.cancel(context)
         TranscriptModelWorker.cancel(context)
         TranscriptTurn.entries.forEach { jobs(context).cancel(it.jobId) }
     }
