@@ -42,8 +42,6 @@ android {
             useLegacyPackaging = true
             // The Kreol model only runs on 64-bit phones, so 32-bit ones don't carry its library.
             excludes += listOf("lib/armeabi-v7a/libonnxruntime.so", "lib/armeabi-v7a/libonnxruntime4j_jni.so")
-            // Both speech libraries bring a file of the same name for 32-bit PCs, which VREC is never built for.
-            excludes += "lib/x86/**"
         }
     }
 
