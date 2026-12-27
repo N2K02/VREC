@@ -86,7 +86,7 @@ points, things to follow up, and the amounts, numbers and times mentioned. These
 only quote the call: VRec never writes a sentence nobody said.
 
 - **Nothing is sent anywhere.** Speech recognition runs on the phone and works in
-  airplane mode. The only use of the internet is downloading the speech model
+  airplane mode. The only use of the internet is one download of the speech model
   (about 155 MB, or 100 MB on phones with less than 4 GB of memory), over Wi-Fi
   unless you allow mobile data. Every file is checked against a fixed checksum.
 - **Automatic.** New calls are written down soon after they end, unless the battery
@@ -96,8 +96,8 @@ only quote the call: VRec never writes a sentence nobody said.
 - **Languages.** Whisper understands about 100 languages and calls that mix them.
   English and French work best.
 - **Kreol Morisien (beta).** Whisper doesn't know it, so it has a model of its own. That model
-  isn't published: choose the language, then paste the link to your own Google Drive folder with
-  `model.int8.onnx`, `tokens.txt` and `kreol-words.lm`, or import those files. It needs a 64-bit phone with 6 GB of memory. On phone
+  isn't published: choose the language, then import `model.int8.onnx`, `tokens.txt` and
+  `kreol-words.lm` from your own files. It needs a 64-bit phone with 6 GB of memory. On phone
   calls about half of the words can still be wrong.
 - **Corrections.** Tap **Correct mistakes** under a transcript to put a line right. Corrected
   Kreol lines can be saved with their sound, in a file you choose, to train a better model.

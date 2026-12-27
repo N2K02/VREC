@@ -227,12 +227,11 @@ class TranscriptTest {
         assertTrue(read("java/com/vrec/app/VrecApp.kt").contains("if (inTranscriptProcess()) return"))
         // Quit leaves nothing running.
         assertTrue(read("java/com/vrec/app/MainActivity.kt").contains("Transcripts.rest(app)"))
-        // The two model downloads are the only code here that opens a connection, and they only read.
+        // The model download is the only code here that opens a connection, and it only reads.
         val sources = listOf(File("app/src/main/java/com/vrec/app/transcript"), File("src/main/java/com/vrec/app/transcript"))
-            .first { it.isDirectory }.listFiles()!!.filter { it.name !in listOf("TranscriptModelStore.kt", "KreolLink.kt") }
+            .first { it.isDirectory }.listFiles()!!.filter { it.name != "TranscriptModelStore.kt" }
         assertTrue(sources.size >= 6)
         sources.forEach { assertFalse(it.name, Regex("java\\.net|openConnection|Socket|WebView").containsMatchIn(it.readText())) }
         assertFalse(read("java/com/vrec/app/transcript/TranscriptModelStore.kt").contains("doOutput"))
-        assertFalse(Regex("doOutput|requestMethod|outputStream").containsMatchIn(read("java/com/vrec/app/transcript/KreolLink.kt")))
     }
 }

@@ -137,28 +137,6 @@ class KreolTest {
         assertTrue("Import" in TranscriptLabels.waiting(false, TranscriptTurn.NOW, 0f, kreol = true))
     }
 
-    @Test fun onlyDriveFolderLinksAreAccepted() {
-        val id = "1AbCdEfGhIjKlMnOpQrStUvWxYz_-012345"
-        listOf("https://drive.google.com/drive/folders/$id", " https://drive.google.com/drive/folders/$id?usp=sharing\n",
-            "https://drive.google.com/drive/u/0/folders/$id", "https://drive.google.com/drive/mobile/folders/$id?usp=drive_link").forEach {
-            assertEquals(it, id, KreolLink.parse(it))
-        }
-        listOf("", "hello", id, "http://drive.google.com/drive/folders/$id", "https://drive.google.com.example.com/drive/folders/$id",
-            "https://example.com/?u=https://drive.google.com/drive/folders/$id", "https://drive.google.com/file/d/$id/view").forEach {
-            assertNull(it, KreolLink.parse(it))
-        }
-    }
-
-    @Test fun findsTheModelInTheFolder() {
-        fun entry(id: Char, name: String) = "<div class=\"flip-entry\" id=\"entry-${id.toString().repeat(33)}\" tabindex=\"0\"><div>\n<img alt=\"\"/></div>" +
-            "<div class=\"flip-entry-title\">$name</div></div>"
-        val files = KreolLink.files(entry('a', "best.pt") + entry('b', "kreol-words.lm") + entry('c', "model.int8.onnx") + entry('d', "tokens.txt"))
-        assertEquals("c".repeat(33), files[KreolPart.MODEL])
-        assertEquals("d".repeat(33), files[KreolPart.LETTERS])
-        assertEquals("b".repeat(33), files[KreolPart.WORDS])
-        assertTrue(KreolLink.files("<html>Sign in</html>").isEmpty())
-    }
-
     @Test fun onlyPhonesWithRoomForItGetKreol() {
         assertTrue(TranscriptModel.kreolFits(5_700_000_000, is64Bit = true))
         assertFalse(TranscriptModel.kreolFits(3_700_000_000, is64Bit = true))
