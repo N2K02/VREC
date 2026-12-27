@@ -5,7 +5,13 @@ import org.json.JSONObject
 import java.util.Locale
 
 /** One stretch of speech and where it is in the recording. */
-data class TranscriptLine(val startMs: Long, val endMs: Long, val text: String)
+data class TranscriptLine(
+    val startMs: Long, val endMs: Long, val text: String,
+    /** What the speech model wrote, once somebody corrected it. */
+    val heard: String? = null,
+) {
+    val corrected: Boolean get() = heard != null
+}
 
 /** What was said in one recording, written on this phone. Unfinished while [nextMs] is before the end. */
 data class Transcript(
@@ -30,6 +36,19 @@ data class Transcript(
     /** Case and accents don't matter, so "reunion" finds "réunion". */
     fun contains(query: String): Boolean = plain(text).contains(plain(query))
 
+    /** The same transcript with one line put right. An empty line is taken out. */
+    fun corrected(index: Int, text: String): Transcript {
+        val line = lines[index]
+        val right = text.trim().replace(Regex("\\s+"), " ")
+        return when {
+            right == line.text -> this
+            right.isEmpty() -> copy(lines = lines.filterIndexed { i, _ -> i != index })
+            else -> copy(lines = lines.mapIndexed { i, it ->
+                if (i != index) it else line.copy(text = right, heard = (line.heard ?: line.text).takeIf { it != right })
+            })
+        }
+    }
+
     /** Plain text to copy or share, with times. */
     fun export(): String = lines.joinToString("\n") { "[${clock(it.startMs)}] ${it.text}" }
 
@@ -38,7 +57,7 @@ data class Transcript(
         .put("nextMs", nextMs).put("durationMs", durationMs).put("complete", complete).put("workMs", workMs)
         .put("failure", failure ?: JSONObject.NULL)
         .put("lines", JSONArray().apply {
-            lines.forEach { put(JSONArray().put(it.startMs).put(it.endMs).put(it.text)) }
+            lines.forEach { put(JSONArray().put(it.startMs).put(it.endMs).put(it.text).apply { it.heard?.let(::put) }) }
         }).toString()
 
     companion object {
@@ -52,7 +71,7 @@ data class Transcript(
                 audioBytes = json.getLong("audioBytes"), modelId = json.getString("model"),
                 language = json.getString("language"),
                 lines = (0 until lines.length()).map { i ->
-                    lines.getJSONArray(i).let { TranscriptLine(it.getLong(0), it.getLong(1), it.getString(2)) }
+                    lines.getJSONArray(i).let { TranscriptLine(it.getLong(0), it.getLong(1), it.getString(2), if (it.length() > 3) it.getString(3) else null) }
                 },
                 nextMs = json.getLong("nextMs"), durationMs = json.getLong("durationMs"),
                 complete = json.getBoolean("complete"), workMs = json.optLong("workMs"),

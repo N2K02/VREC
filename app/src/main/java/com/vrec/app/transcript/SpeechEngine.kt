@@ -10,10 +10,10 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import kotlin.math.abs
 
-/** Listens to 16 kHz audio and hands back what was said, stretch by stretch. Runs without internet. */
-internal class SpeechEngine(folder: File, val model: TranscriptModel, val language: String, val threads: Int) : AutoCloseable {
-    class Heard(val startSample: Long, val endSample: Long, val text: String)
+/** Turns one stretch of speech into text. */
+internal interface SpeechWriter : AutoCloseable { fun write(samples: FloatArray): String }
 
+private class WhisperWriter(folder: File, model: TranscriptModel, language: String, threads: Int) : SpeechWriter {
     private val recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(
         modelConfig = OfflineModelConfig(
             whisper = OfflineWhisperModelConfig(
@@ -25,11 +25,32 @@ internal class SpeechEngine(folder: File, val model: TranscriptModel, val langua
             modelType = "whisper", numThreads = threads, debug = false,
         ),
     ))
+
+    override fun write(samples: FloatArray): String {
+        val stream = recognizer.createStream()
+        try {
+            stream.acceptWaveform(SpeechEngine.louder(samples), SpeechSamples.RATE)
+            recognizer.decode(stream)
+            return recognizer.getResult(stream).text
+        } finally {
+            stream.release()
+        }
+    }
+
+    override fun close() = recognizer.release()
+}
+
+/** Listens to 16 kHz audio and hands back what was said, stretch by stretch. Runs without internet. */
+internal class SpeechEngine(folder: File, val model: TranscriptModel, val language: String, val threads: Int) : AutoCloseable {
+    class Heard(val startSample: Long, val endSample: Long, val text: String)
+
+    private val writer: SpeechWriter =
+        if (model == TranscriptModel.KREOL) KreolWriter(folder, threads) else WhisperWriter(folder, model, language, threads)
     private val voice = Vad(config = VadModelConfig(
         sileroVadModelConfig = SileroVadModelConfig(
             model = File(folder, TranscriptModel.VOICE.name).path,
             threshold = 0.4f, minSilenceDuration = 0.5f, minSpeechDuration = 0.25f,
-            // Whisper listens to at most 30 seconds at a time.
+            // Whisper listens to at most 30 seconds at a time, and Kreol was trained on up to 20.
             windowSize = 512, maxSpeechDuration = 20f,
         ),
         sampleRate = SpeechSamples.RATE, numThreads = 1,
@@ -52,18 +73,11 @@ internal class SpeechEngine(folder: File, val model: TranscriptModel, val langua
         val segment = voice.front()
         voice.pop()
         val start = segment.start.toLong()
-        val stream = recognizer.createStream()
-        try {
-            stream.acceptWaveform(louder(segment.samples), SpeechSamples.RATE)
-            recognizer.decode(stream)
-            return Heard(start, start + segment.samples.size, recognizer.getResult(stream).text)
-        } finally {
-            stream.release()
-        }
+        return Heard(start, start + segment.samples.size, writer.write(segment.samples))
     }
 
     override fun close() {
-        recognizer.release()
+        writer.close()
         voice.release()
     }
 

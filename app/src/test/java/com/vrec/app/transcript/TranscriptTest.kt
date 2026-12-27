@@ -182,7 +182,8 @@ class TranscriptTest {
         assertTrue(TranscriptModel.TINY.totalBytes < TranscriptModel.BASE.totalBytes)
         TranscriptModel.entries.forEach { model ->
             assertEquals(model, TranscriptModel.byId(model.id))
-            assertEquals(4, model.files.map { it.name }.toSet().size)
+            // The Kreol model itself is imported, so only the voice detector is downloaded for it.
+            assertEquals(if (model == TranscriptModel.KREOL) 1 else 4, model.files.map { it.name }.toSet().size)
             model.files.forEach { file ->
                 assertTrue(file.url.startsWith("https://"))
                 assertTrue((file.sha256 ?: file.gitBlob)!!.matches(Regex("[0-9a-f]+")))

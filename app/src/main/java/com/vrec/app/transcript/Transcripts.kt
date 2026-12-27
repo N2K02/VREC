@@ -7,6 +7,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Process
 import com.vrec.app.Log
 import com.vrec.app.Prefs
 import com.vrec.app.recording.RecordingStore
@@ -33,7 +34,7 @@ object Transcripts {
     /** The person's own choice starts the one download; everything after it works without internet. */
     fun turnOn(context: Context) {
         Prefs.of(context).edit().putBoolean(ON, true).putBoolean(OFFER_CLOSED, true).apply()
-        if (TranscriptModelStore.ready(context)) refresh(context) else TranscriptModelWorker.start(context)
+        refresh(context)
     }
 
     /** Stops the work and the download. Finished transcripts stay with their recordings. */
@@ -54,14 +55,16 @@ object Transcripts {
 
     fun setMobileData(context: Context, on: Boolean) {
         Prefs.of(context).edit().putBoolean(MOBILE_DATA, on).apply()
-        if (isOn(context) && !TranscriptModelStore.ready(context)) TranscriptModelWorker.start(context, replace = true)
+        if (isOn(context) && needsDownload(context)) TranscriptModelWorker.start(context, replace = true)
     }
 
     internal fun setLanguage(context: Context, language: SpokenLanguage) {
         Prefs.of(context).edit().putString(LANGUAGE, language.code).apply()
         // Work already waiting follows the new choice too.
         TranscriptQueue.names(context).mapNotNull { TranscriptQueue.get(context, it) }
-            .forEach { TranscriptQueue.put(context, it.copy(language = language.code)) }
+            .forEach { TranscriptQueue.put(context, it.copy(language = language.code, modelId = modelFor(context).id)) }
+        // Another language can need another model.
+        refresh(context)
     }
 
     /** Frees the space again. Transcripts already made are kept. */
@@ -70,10 +73,15 @@ object Transcripts {
         TranscriptModelStore.delete(context)
     }
 
-    internal fun modelFor(context: Context): TranscriptModel {
-        val memory = ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
-        return TranscriptModel.forMemory(memory.totalMem)
-    }
+    internal fun modelFor(context: Context): TranscriptModel =
+        if (language(context) == SpokenLanguage.KREOL) TranscriptModel.KREOL else TranscriptModel.forMemory(memory(context))
+
+    internal fun kreolFits(context: Context): Boolean = TranscriptModel.kreolFits(memory(context), Process.is64Bit())
+
+    private fun memory(context: Context): Long =
+        ActivityManager.MemoryInfo().also { context.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }.totalMem
+
+    private fun needsDownload(context: Context) = TranscriptModelStore.missingBytes(context, modelFor(context)) > 0L
 
     /** Called once a finished recording and its details are safely saved. */
     fun onRecordingSaved(context: Context, audio: File) {
@@ -91,7 +99,9 @@ object Transcripts {
     fun refresh(context: Context) {
         if (!isOn(context)) return
         // Quit also ends a download; opening VREC again picks it up where it stopped.
-        if (!TranscriptModelStore.ready(context)) { TranscriptModelWorker.start(context); return }
+        if (needsDownload(context)) { TranscriptModelWorker.start(context); return }
+        // The Kreol model still has to be imported.
+        if (!TranscriptModelStore.ready(context)) return
         if (automatic(context)) {
             val waiting = TranscriptQueue.names(context).toSet()
             RecordingStore.list(context).map { it.file }
@@ -139,6 +149,7 @@ object Transcripts {
 
     /** Quit: nothing runs any more. What is waiting stays saved and goes on once VREC is opened. */
     fun rest(context: Context) {
+        KreolImport.cancel()
         TranscriptModelWorker.cancel(context)
         TranscriptTurn.entries.forEach { jobs(context).cancel(it.jobId) }
     }

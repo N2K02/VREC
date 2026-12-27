@@ -32,22 +32,29 @@ object CallInsightsReader {
         "ton ta tes son sa ses notre votre leur leurs je tu il elle on nous vous ils elles me te se lui y qui que quoi dont ou est es " +
         "suis sommes etes sont etait ete etre ai as avons avez ont avait avoir fait faire dit dire va vais aller bien oui non merci " +
         "bonjour bonsoir allo alors voila bon ben euh pas plus tres tout tous toute c'est j'ai d'accord qu'il qu'elle n'est ca si " +
-        "comme quand comment pourquoi ici la-bas aussi encore meme peu peut peux veux veut"
+        "comme quand comment pourquoi ici la-bas aussi encore meme peu peut peux veux veut " +
+        "mo to li nou zot mwa twa so inn nn pe ti pou ki ek be sa bann enn dan lor ar avek kouma koumsa wi we ena pena kan kot kifer " +
+        "akoz parski apre deza ankor zis zafer kapav bizin fer dir ale vini laba ayo alo bonzour mersi korek dakor selman mem tousala " +
+        "kone krwar koumadir pas les sann lakot tan met gagn kitsoz sakenn sirman bonswar"
     ).split(' ').map(Transcript::plain).toSet()
 
-    /** Someone will do something, or asks the other to. English and French, as callers here mix both. */
+    /** Someone will do something, or asks the other to. English, French and Kreol, as callers here mix them. */
     private val promise = Regex(
         "\\b(i ?'?ll|i will|we ?'?ll|we will|i ?'?m going to|let me|remind me|don ?'?t forget|make sure|you need to|you have to|" +
         "can you|could you|please (send|call|bring|check|confirm|pay|email|give)|send me|call me|call you|call back|email me|" +
         "je vais|je te|je vous|on va|nous allons|n ?'?oublie|n ?'?oubliez|rappelle|rappelez|envoie|envoyez|peux-tu|pouvez-vous|" +
-        "tu peux|vous pouvez|il faut|faut que)\\b")
+        "tu peux|vous pouvez|il faut|faut que|mo pou|mo ava|nou pou|nou ava|to kapav|ou kapav|zot kapav|to bizin|ou bizin|mo bizin|nou bizin|" +
+        "pa bliye|fode|rapel mwa|avoy mwa|telefonn mwa|sonn mwa|donn mwa|les mo)\\b")
     private val action = Regex(
         "\\b(send|call|bring|check|confirm|pay|email|give|meet|pick|book|sign|buy|come|visit|deliver|fix|order|transfer|text|remind|" +
         "forget|see|envoie|envoyer|envoyez|appeler|appelle|rappeler|rappelle|rappelez|apporter|apporte|verifier|verifie|confirmer|" +
-        "confirme|payer|paye|donner|donne|venir|passer|passe|reserver|signer|acheter|livrer|oublie|oubliez|chercher|voir)\\w*\\b")
+        "confirme|payer|paye|donner|donne|venir|passer|passe|reserver|signer|acheter|livrer|oublie|oubliez|chercher|voir|" +
+        "avoy|anvoy|telefonn|sonn|rapel|amenn|verifie|konfirm|pey|donn|vini|pase|rezerv|aste|livre|bliye|zwenn)\\w*\\b")
     private val moment = Regex(
         "\\b(today|tonight|tomorrow|monday|tuesday|wednesday|thursday|friday|saturday|sunday|next week|next month|this (morning|afternoon|evening|week)|" +
         "aujourd ?'?hui|ce soir|demain|lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|semaine prochaine|mois prochain|cet apres-midi|" +
+        "zordi|aswar|dime|demin|lindi|merkredi|zedi|vandredi|samdi|dimans|semenn prosin|mwa prosin|taler|gramatin|tanto|" +
+        "" +
         "at \\d{1,2}([:.h]\\d{2})?|\\d{1,2} ?(am|pm|a\\.m\\.|p\\.m\\.|o'?clock)|\\d{1,2} ?h(eures?)?( ?\\d{2})?|\\d{1,2}:\\d{2})\\b")
 
     private val money = Regex("(?i)(?:(?:\\b(?:rs\\.?|mur|usd|eur|gbp)|[$€£₹])\\s?\\d(?:[\\d, .]*\\d)?|\\b\\d[\\d,. ]*\\s?(?:rupees|roupies|euros?|dollars?|pounds?|percent|pour cent|%))")

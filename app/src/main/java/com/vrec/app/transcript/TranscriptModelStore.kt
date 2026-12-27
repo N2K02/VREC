@@ -31,9 +31,17 @@ internal object TranscriptModelStore {
     fun dir(context: Context, model: TranscriptModel) = File(root(context), model.id)
 
     fun ready(context: Context, model: TranscriptModel = Transcripts.modelFor(context)): Boolean =
-        model.files.all { File(dir(context, model), it.name).length() == it.bytes }
+        missingBytes(context, model) == 0L && (model != TranscriptModel.KREOL || missingKreol(context).none { it != KreolPart.WORDS })
 
-    fun delete(context: Context) { root(context).deleteRecursively() }
+    /** Which files the person still has to import. An imported file was checked before it got its name. */
+    fun missingKreol(context: Context): Set<KreolPart> =
+        KreolPart.entries.filterNotTo(mutableSetOf()) { File(dir(context, TranscriptModel.KREOL), it.fileName).isFile }
+
+    /** Frees the downloaded models. The Kreol one can't be downloaded again, so it has its own button. */
+    fun delete(context: Context) = TranscriptModel.entries.filter { it != TranscriptModel.KREOL }
+        .forEach { dir(context, it).deleteRecursively() }
+
+    fun deleteKreol(context: Context) { dir(context, TranscriptModel.KREOL).deleteRecursively() }
 
     fun missingBytes(context: Context, model: TranscriptModel): Long =
         model.files.filterNot { File(dir(context, model), it.name).length() == it.bytes }.sumOf { it.bytes }
