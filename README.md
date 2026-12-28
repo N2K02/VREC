@@ -94,7 +94,7 @@ only quote the call: VRec never writes a sentence nobody said.
   on a hot phone, and it works in a process of its own so it can't disturb the
   recorder. Switch **Automatic** off to ask for transcripts one by one.
 - **Languages.** Whisper understands about 100 languages and calls that mix them.
-  English and French work best. Mauritian Creole isn't one of them, so expect mistakes there.
+  English and French work best; other languages may have more mistakes.
 - Deleting a recording for good erases its transcript too.
 
 Built with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
