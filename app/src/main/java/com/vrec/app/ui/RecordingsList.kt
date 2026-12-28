@@ -572,17 +572,19 @@ fun RecordingsList() {
             // within the remaining available height rather than under the header.
             Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
                 Card(shape = RoundedCornerShape(28.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+                    colors = CardDefaults.cardColors(containerColor = HomePanelStyle.color()),
+                    border = HomePanelStyle.border(),
                     modifier = Modifier.fillMaxWidth()) {
                     Column(Modifier.fillMaxWidth().padding(24.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Icon(Icons.Filled.FolderOpen, contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(32.dp))
+                        Icon(Icons.Filled.Call, contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(36.dp))
                         Text("No recordings yet", style = MaterialTheme.typography.titleMedium,
-                            textAlign = TextAlign.Center)
-                        Text("New recordings will appear here.",
+                            fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+                        Text("Your call recordings will appear here once a call is captured.",
                             textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -918,16 +920,15 @@ private fun RecordingRow(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
-                dark && active -> Color(0xFF303946)
-                dark -> Color(0xFF272C34)
-                active -> MaterialTheme.colorScheme.secondaryContainer
-                else -> MaterialTheme.colorScheme.surfaceContainerHigh
+                active -> if (dark) HomePanelStyle.darkActiveColor
+                    else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                else -> HomePanelStyle.color()
             },
         ),
         border = BorderStroke(
             1.dp,
-            if (dark) Color(0xFF596372).copy(alpha = if (active) 0.94f else 0.64f)
-            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.70f),
+            if (active) HomePanelStyle.activeBorderColor()
+            else HomePanelStyle.borderColor(),
         ),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
@@ -1414,12 +1415,12 @@ private fun DetailLine(label: String, value: String?) {
         verticalAlignment = Alignment.Top) {
         Text(label, style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(0.43f))
+            modifier = Modifier.weight(0.36f))
         Text(value?.trim()?.takeUnless {
             it.isBlank() || it.equals("unknown", true) ||
                 it.equals("unavailable", true) || it.equals("null", true)
         } ?: "-", style = MaterialTheme.typography.bodyMedium,
-            modifier = Modifier.weight(0.57f))
+            modifier = Modifier.weight(0.64f))
     }
 }
 

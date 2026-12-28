@@ -307,8 +307,8 @@ internal fun TranscriptSettings(
         HorizontalDivider()
         LanguageRow(language) { language = it; change { Transcripts.setLanguage(context, it) } }
     }
-    Text("Everything happens on this phone: recordings and transcripts are never sent anywhere. A transcript can contain mistakes, " +
-        "above all when people talk at the same time, the line is poor, or the language is Mauritian Creole. " +
+    Text("Everything happens on this phone: recordings and transcripts are never sent anywhere. " +
+        "A transcript can contain mistakes, above all when people talk at the same time or the line is poor. " +
         "Listen to the recording before you rely on it.",
         style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(horizontal = 8.dp))
