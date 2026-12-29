@@ -48,7 +48,6 @@ root
 adb logcat -G 16M
 adb install -r "$APK"
 adb logcat -c; adb logcat -b crash -c
-adb shell settings put global hide_error_dialogs 1  # Another app being slow must not cover this one.
 
 # --- Start ---------------------------------------------------------------
 open_app; alive "First start without permissions"
