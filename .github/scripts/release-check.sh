@@ -182,6 +182,76 @@ finished 20260101_100000_OUT.ogg || fail "The long transcript never finished"
 transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
 python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
 adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; shot recordings
+
+# --- Deleting a recording, or choosing another language, while its transcript is being written -------
+PROBLEMS=0
+problem() { echo "::error title=Transcript safety::$1"; PROBLEMS=$((PROBLEMS + 1)); shot "problem-$PROBLEMS"; }
+lines() { transcript "$1" | grep -o '\],\[' | wc -l | tr -d ' ' || true; }
+only_recording() { # name, how often the two clips are repeated: a long call, alone in the library
+  adb shell am force-stop "$PKG"; adb shell "rm -rf $REC/* $REC/.trash"
+  ffmpeg -v error -y -i "$WORK/0.wav" -i "$WORK/1.wav" -filter_complex "[0]apad=pad_dur=1.5[a];[1]apad=pad_dur=4[b];[a][b]concat=n=2:v=0:a=1,aloop=loop=$(($2 - 1)):size=480000[o]" \
+    -map "[o]" -ar 48000 -ac 1 -c:a libopus -b:a 32k "$WORK/$1"
+  adb push "$WORK/$1" "$REC/$1" >/dev/null
+  adb shell "chown $OWNER:ext_data_rw $REC/$1; chmod 660 $REC/$1"
+}
+write_until_busy() { # name, time in the list: ask for the transcript and wait until some of it is there
+  ask "$2"; ui tap "Write" 15 || fail "No button to write $1"
+  for _ in $(seq 90); do [ "$(lines "$1")" -ge 3 ] && return 0; sleep 1; done
+  fail "The transcript of $1 never started"
+}
+left_of() { adb shell "ls -A $DATA/files/transcripts $DATA/files/transcripts/queue $REC $REC/.trash 2>/dev/null" | tr -d '\r' | grep -F "$1" || true; }
+
+GONE=20260101_110000_IN.ogg
+only_recording "$GONE" 50
+write_until_busy "$GONE" "11:00"
+STALE=$(left_of 20260101_100000)
+[ -z "$STALE" ] || problem "Transcripts of recordings that no longer exist are still there: $STALE"
+adb shell input keyevent KEYCODE_BACK
+to_trash() { # from the list to Recently Deleted, with the only recording in it
+  ui tap "Recording actions" 15 || fail "No recording actions"
+  ui tap "Delete recording" 10 || fail "No delete action"
+  ui tap "Move to trash" 10 || fail "No delete confirmation"
+  ui tap "More recording options" 15 || fail "No library menu"
+  ui tap "Recently Deleted" 10 || fail "No Recently Deleted"
+  ui wait "Delete forever" 15 || fail "The recording is not in Recently Deleted"
+}
+to_trash
+BEFORE=$(lines "$GONE"); sleep 12; AFTER=$(lines "$GONE")
+[ "$BEFORE" = "$AFTER" ] || problem "The transcript went on in the trash: $BEFORE, then $AFTER lines"
+ui tap "Restore" 10 || fail "No Restore"
+for _ in $(seq 60); do NOW=$(lines "$GONE"); [ "$NOW" -gt "$AFTER" ] && break; sleep 1; done
+if [ "$NOW" -gt "$AFTER" ]; then echo "::notice title=Restored::The transcript went on by itself, from $AFTER to $NOW lines"
+else problem "The transcript did not go on after restoring"; fi
+ui tap "Back" 10 || fail "No way back from Recently Deleted"
+to_trash
+ui tap "Delete forever" 15 || fail "The recording is not in Recently Deleted"
+if finished "$GONE"; then fail "The transcript was finished before the recording was deleted, so this proves nothing"; fi
+BUSY=$(adb shell pidof "$PKG:transcribe" | tr -d '\r' || true)
+ui tap "Delete forever" 10 || fail "No confirmation for deleting forever"
+sleep 3; BACK=""
+for _ in $(seq 45); do BACK=$(left_of "$GONE"); [ -n "$BACK" ] && break; sleep 1; done
+if [ -n "$BACK" ]; then problem "Deleted for good while being written (speech process ${BUSY:-gone}), and this came back: $(echo $BACK)"
+else echo "::notice title=Deleted while being written::Nothing of the recording is left after 45 s"; fi
+alive "After deleting"
+
+MIXED=20260101_120000_IN.ogg
+only_recording "$MIXED" 30
+write_until_busy "$MIXED" "12:00"
+adb shell input keyevent KEYCODE_BACK
+ui tap "Settings" 15 || fail "No Settings"
+ui tap "Transcripts" 15 || fail "No Transcripts page"
+ui tap "Language spoken" 15 || fail "No language choice"
+ui tap "French" 10 || fail "French is not offered"
+if finished "$MIXED"; then fail "The transcript was finished before the language changed, so this proves nothing"; fi
+sleep 3
+PID=$(adb shell pidof "$PKG:transcribe" | tr -d '\r' || true); [ -z "$PID" ] || adb shell "kill -9 $PID"
+sleep 2; adb shell cmd jobscheduler run -f "$PKG" 2000000101 || true
+for _ in $(seq 900); do finished "$MIXED" && break; sleep 1; done
+finished "$MIXED" || fail "The transcript never finished after the language changed"
+transcript "$MIXED" > "$WORK/language.json"
+python3 "$HERE/transcript_check.py" --one-language fr "$WORK/language.json" || problem "The language changed halfway and the transcript is not in one language"
+[ "$PROBLEMS" = 0 ] || fail "$PROBLEMS transcript safety checks failed"
+
 MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ && !seen {print $3; seen=1}' || true)
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"
 helper_runs || fail "The recording helper did not survive"

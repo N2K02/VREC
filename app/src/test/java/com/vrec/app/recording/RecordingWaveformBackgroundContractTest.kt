@@ -29,10 +29,11 @@ class RecordingWaveformBackgroundContractTest {
     @Test fun persistentCacheIsAtomicVersionedAndInvalidatedOnAudioModification() {
         val source = read("app/src/main/java/com/vrec/app/recording/RecordingWaveform.kt")
         assertTrue(source.contains("AtomicFile(target)"))
-        assertTrue(source.contains("file.length() + \":\" + file.lastModified()"))
+        val files = read("app/src/main/java/com/vrec/app/recording/WaveformFiles.kt")
+        assertTrue(files.contains("file.length() + \":\" + file.lastModified()"))
         assertTrue(source.contains("CACHE_VERSION"))
         assertTrue(source.contains("fun cached(context: Context, file: File)"))
-        assertTrue(source.contains("if (!file.isFile || identity(file) != before) return null"))
+        assertTrue(source.contains("if (!file.isFile || WaveformFiles.identity(file) != before) return null"))
     }
 
     @Test fun playerReusesDiskCacheAndOldFilesBackfillInBackground() {

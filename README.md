@@ -95,7 +95,10 @@ only quote the call: VRec never writes a sentence nobody said.
   recorder. Switch **Automatic** off to ask for transcripts one by one.
 - **Languages.** Whisper understands about 100 languages and calls that mix them.
   English and French work best; other languages may have more mistakes.
-- Deleting a recording for good erases its transcript too.
+- Deleting a recording for good erases its transcript too, also while it is being
+  written. In the trash the work waits, and restoring the recording goes on with it.
+- Another **Language spoken** counts for everything that isn't finished: that work
+  starts over, so a transcript never mixes two languages by accident.
 
 Built with [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) (Apache-2.0),
 [Whisper](https://github.com/openai/whisper) (MIT) and

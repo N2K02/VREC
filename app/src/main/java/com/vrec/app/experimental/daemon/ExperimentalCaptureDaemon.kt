@@ -673,6 +673,7 @@ object ExperimentalCaptureDaemon {
                     }
                 }
             } else null
+            val removals = com.vrec.app.recording.ShellRemovals(File(context.filesDir, "shell_imported"))
             var firstFailure: String? = null
             for (name in waiting) {
                 val identity = ShellRecordingIdentity.fromName(name)
@@ -711,9 +712,19 @@ object ExperimentalCaptureDaemon {
                     if (RecordingStore.hasValidMetadata(dest) &&
                         RecordingStore.verifiedShellImport(dest)) {
                         delete(context, name)
+                        removals.confirmed(name)
                         if (caller != null) journal.consumeMatch(context, caller)
                         else journal.consume(context, started, identity.appPackage)
                         RecordingStore.notifySaved()
+                        continue
+                    }
+                    if (removals.deletedSince(name, inLibrary = preferred.exists() || dest.exists())) {
+                        // Imported before and deleted by the person since: never bring it back.
+                        delete(context, name)
+                        removals.confirmed(name)
+                        if (caller != null) journal.consumeMatch(context, caller)
+                        else journal.consume(context, started, identity.appPackage)
+                        com.vrec.app.Log.i("Capture diagnostic: removed the shell original of a deleted recording")
                         continue
                     }
                     check(!dest.exists()) { "Cannot overwrite an unverified local recording" }
@@ -806,6 +817,8 @@ object ExperimentalCaptureDaemon {
                         shellImportSha256 = RecordingStore.shellImportDigest(temp),
                     )) { "Cannot save recording metadata" }
                     RecordingStore.publishShellImport(temp, dest)
+                    runCatching { removals.imported(name) }
+                        .onFailure { com.vrec.app.Log.w("Import state could not be saved", it) }
                     RecordingStore.notifySaved()
                     collected++
                     com.vrec.app.Log.i("Capture diagnostic: saved shell recording bytes=" + dest.length() + " durationMs=" + durationMs + " audioHealth=" + (health ?: "unavailable"))
@@ -828,6 +841,7 @@ object ExperimentalCaptureDaemon {
                         com.vrec.app.Log.w("Could not queue the transcript", it)
                     }
                     delete(context, name)
+                    removals.confirmed(name)
                     // Consume by the verified source package, including when
                     // a generic shell filename was reclassified as VoIP.
                     if (caller != null) journal.consumeMatch(context, caller)

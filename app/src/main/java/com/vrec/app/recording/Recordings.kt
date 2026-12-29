@@ -97,7 +97,7 @@ object RecordingStore {
     private fun stamp() = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
     private val metadataLock = Any()
 
-    private fun recordingsPath(context: Context): File =
+    internal fun recordingsPath(context: Context): File =
         File(context.getExternalFilesDir(null), "recordings")
 
     fun dir(context: Context): File = recordingsPath(context).apply { mkdirs() }
@@ -307,7 +307,7 @@ object RecordingStore {
         }
     }
 
-    private fun trashDir(context: Context): File = File(recordingsPath(context), ".trash")
+    internal fun trashDir(context: Context): File = File(recordingsPath(context), ".trash")
 
     /** Query only. Retention purges explicitly on resume, via the worker, or through Settings. */
     fun trashed(context: Context): List<Recording> =
@@ -327,25 +327,34 @@ object RecordingStore {
         true
     }
 
-    fun restore(context: Context, recording: Recording): Boolean = synchronized(metadataLock) {
-        val source = recording.file
-        if (!isIn(source, trashDir(context)) || !matchesAudioSnapshot(recording))
-            return@synchronized false
-        val dest = File(recordingsPath(context), source.name)
-        if (!runCatching { RecordingTrashFiles.move(source, dest) }.getOrDefault(false))
-            return@synchronized false
-        notifySaved()
-        true
+    fun restore(context: Context, recording: Recording): Boolean {
+        val restored = synchronized(metadataLock) {
+            val source = recording.file
+            if (!isIn(source, trashDir(context)) || !matchesAudioSnapshot(recording))
+                return@synchronized false
+            val dest = File(recordingsPath(context), source.name)
+            runCatching { RecordingTrashFiles.move(source, dest) }.getOrDefault(false)
+        }
+        if (restored) {
+            notifySaved()
+            runCatching { com.vrec.app.transcript.Transcripts.onRecordingRestored(context) }
+                .onFailure { Log.w("Could not go on with the transcript", it) }
+        }
+        return restored
     }
 
     /** A permanent-delete confirmation refers only to one matching trash snapshot. */
     fun deleteTrashed(context: Context, recording: Recording): Boolean = synchronized(metadataLock) {
         if (!isIn(recording.file, trashDir(context)) || !matchesAudioSnapshot(recording))
             return@synchronized false
-        deleteAudio(recording.file).also {
-            com.vrec.app.transcript.TranscriptStore.delete(context, recording.file.name)
-            notifySaved()
+        val deleted = deleteAudio(recording.file)
+        // The audio goes first: from then on nothing can save a transcript for it any more.
+        if (!recording.file.exists()) {
+            com.vrec.app.transcript.TranscriptStore.recordingDeleted(context, recording.file.name)
+            RecordingWaveform.prune(context, recordingsPath(context))
         }
+        notifySaved()
+        deleted
     }
 
     fun purgeTrash(context: Context, nowMs: Long = System.currentTimeMillis()) {
@@ -361,12 +370,10 @@ object RecordingStore {
                 }
             }
         }
+        synchronized(metadataLock) { RecordingTrashFiles.orphanDetails(directory).forEach(File::delete) }
         // What was said must not outlive the recording it came from.
-        // An unreadable folder says nothing about which recordings exist.
-        recordingsPath(context).listFiles(::isAudioFile)?.let { saved ->
-            val kept = (saved.toList() + directory.listFiles(::isAudioFile).orEmpty()).mapTo(HashSet()) { it.name }
-            com.vrec.app.transcript.TranscriptStore.prune(context, kept)
-        }
+        com.vrec.app.transcript.TranscriptStore.prune(context)
+        RecordingWaveform.prune(context, recordingsPath(context))
         if (changed) notifySaved()
     }
 

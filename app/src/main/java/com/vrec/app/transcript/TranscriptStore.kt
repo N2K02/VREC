@@ -1,7 +1,6 @@
 package com.vrec.app.transcript
 
 import android.content.Context
-import android.util.AtomicFile
 import com.vrec.app.recording.RecordingStore
 import org.json.JSONObject
 import java.io.File
@@ -10,47 +9,18 @@ import java.io.File
  * Transcripts live in VREC's private storage. They are never part of a shared recording, and
  * they are erased together with the recording they belong to.
  */
-object TranscriptStore {
-    private fun dir(context: Context) = File(context.filesDir, "transcripts")
-    private fun fileFor(context: Context, audioName: String) = File(dir(context), "$audioName.json")
+internal object TranscriptStore {
+    fun files(context: Context) = TranscriptFiles(File(context.filesDir, "transcripts"),
+        RecordingStore.recordingsPath(context), RecordingStore.trashDir(context))
 
-    /** A transcript of other audio that once had the same name doesn't count. */
-    fun read(context: Context, audio: File): Transcript? =
-        readText(fileFor(context, audio.name))?.let(Transcript::fromJson)?.takeIf { it.audioBytes == audio.length() }
+    fun read(context: Context, audio: File): Transcript? = files(context).transcript(audio.name, audio.length())
 
-    fun write(context: Context, audio: File, transcript: Transcript): Boolean =
-        writeText(fileFor(context, audio.name), transcript.toJson())
+    fun request(context: Context, audioName: String): TranscriptRequest? = files(context).request(audioName)
 
-    fun delete(context: Context, audioName: String) {
-        AtomicFile(fileFor(context, audioName)).delete()
-        TranscriptQueue.remove(context, audioName)
-    }
+    /** The recording was deleted for good, and what was said in it must go too. */
+    fun recordingDeleted(context: Context, audioName: String) = files(context).recordingDeleted(audioName)
 
-    /** Erase transcripts and waiting work whose recording is gone from the library and the trash. */
-    fun prune(context: Context, audioNames: Set<String>) {
-        dir(context).listFiles { f -> f.isFile && f.name.endsWith(".json") }?.forEach { file ->
-            if (file.name.removeSuffix(".json") !in audioNames) AtomicFile(file).delete()
-        }
-        TranscriptQueue.names(context).filter { it !in audioNames }.forEach { TranscriptQueue.remove(context, it) }
-    }
-
-    internal fun readText(file: File): String? = runCatching {
-        AtomicFile(file).openRead().bufferedReader().use { it.readText() }
-    }.getOrNull()
-
-    internal fun writeText(file: File, text: String): Boolean {
-        file.parentFile?.mkdirs()
-        val atomic = AtomicFile(file)
-        val stream = runCatching { atomic.startWrite() }.getOrNull() ?: return false
-        return try {
-            stream.write(text.toByteArray())
-            atomic.finishWrite(stream)
-            true
-        } catch (error: Exception) {
-            atomic.failWrite(stream)
-            false
-        }
-    }
+    fun prune(context: Context) = files(context).prune()
 }
 
 /** When a recording may be transcribed. */
@@ -67,48 +37,20 @@ internal data class TranscriptRequest(
     val audioName: String, val turn: TranscriptTurn, val modelId: String, val language: String,
     /** Starts since the last bit of progress. A recording that keeps failing must not run forever. */
     val tries: Int = 0,
+    /** Changes with every new request and every start, see [TranscriptFiles]. */
+    val id: String = "",
 ) {
     val hopeless: Boolean get() = tries >= MAX_TRIES
 
     fun toJson(): String = JSONObject().put("turn", turn.name).put("model", modelId)
-        .put("language", language).put("tries", tries).toString()
+        .put("language", language).put("tries", tries).put("id", id).toString()
 
     companion object {
         const val MAX_TRIES = 3
         fun fromJson(audioName: String, text: String): TranscriptRequest? = runCatching {
             val json = JSONObject(text)
             TranscriptRequest(audioName, TranscriptTurn.valueOf(json.getString("turn")),
-                json.getString("model"), json.getString("language"), json.getInt("tries"))
+                json.getString("model"), json.getString("language"), json.getInt("tries"), json.optString("id"))
         }.getOrNull()
     }
-}
-
-/** Waiting work as one small file each, because the app and the speech process both use it. */
-internal object TranscriptQueue {
-    private const val END = ".job"
-    private fun dir(context: Context) = File(context.filesDir, "transcripts/queue")
-    private fun fileFor(context: Context, name: String) = File(dir(context), name + END)
-
-    fun put(context: Context, request: TranscriptRequest): Boolean =
-        TranscriptStore.writeText(fileFor(context, request.audioName), request.toJson())
-
-    fun get(context: Context, audioName: String): TranscriptRequest? =
-        TranscriptStore.readText(fileFor(context, audioName))?.let { TranscriptRequest.fromJson(audioName, it) }
-
-    fun remove(context: Context, audioName: String) { AtomicFile(fileFor(context, audioName)).delete() }
-
-    fun names(context: Context): List<String> = files(context).map { it.name.removeSuffix(END) }
-
-    /** The newest call first: that is the one somebody is likely to open. */
-    fun next(context: Context, turn: TranscriptTurn): TranscriptRequest? =
-        names(context).sortedDescending().firstNotNullOfOrNull { name -> get(context, name)?.takeIf { it.turn == turn } }
-
-    fun turns(context: Context): Set<TranscriptTurn> = names(context).mapNotNullTo(mutableSetOf()) { get(context, it)?.turn }
-
-    private fun files(context: Context): List<File> =
-        dir(context).listFiles { f -> f.isFile && f.name.endsWith(END) }?.toList().orEmpty()
-
-    fun audio(context: Context, request: TranscriptRequest): File? =
-        File(RecordingStore.dir(context), request.audioName)
-            .takeIf { request.audioName == File(request.audioName).name && it.isFile }
 }
