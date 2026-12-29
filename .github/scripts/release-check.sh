@@ -199,6 +199,10 @@ write_until_busy() { # name, time in the list: ask for the transcript and wait u
   for _ in $(seq 90); do [ "$(lines "$1")" -ge 3 ] && return 0; sleep 1; done
   fail "The transcript of $1 never started"
 }
+step() { # what to tap, and what that must bring up; a tap can get lost while a screen is still moving
+  for _ in 1 2 3; do ui tap "$1" 10 && ui wait "$2" 6 && return 0; sleep 1; done
+  return 1
+}
 left_of() { adb shell "ls -A $DATA/files/transcripts $DATA/files/transcripts/queue $REC $REC/.trash 2>/dev/null" | tr -d '\r' | grep -F "$1" || true; }
 
 GONE=20260101_110000_IN.ogg
@@ -208,12 +212,11 @@ STALE=$(left_of 20260101_100000)
 [ -z "$STALE" ] || problem "Transcripts of recordings that no longer exist are still there: $STALE"
 adb shell input keyevent KEYCODE_BACK
 to_trash() { # from the list to Recently Deleted, with the only recording in it
-  ui tap "Recording actions" 15 || fail "No recording actions"
-  ui tap "Delete recording" 10 || fail "No delete action"
-  ui tap "Move to trash" 10 || fail "No delete confirmation"
-  ui tap "More recording options" 15 || fail "No library menu"
-  ui tap "Recently Deleted" 10 || fail "No Recently Deleted"
-  ui wait "Delete forever" 15 || fail "The recording is not in Recently Deleted"
+  sleep 2; step "Recording actions" "Choose contact" || fail "No recording actions"
+  step "Delete recording" "Move to trash" || fail "No delete action"
+  step "Move to trash" "0 saved" || fail "The recording was not moved to the trash"
+  step "More recording options" "Recently Deleted" || fail "No library menu"
+  step "Recently Deleted" "Delete forever" || fail "The recording is not in Recently Deleted"
 }
 to_trash
 BEFORE=$(lines "$GONE"); sleep 12; AFTER=$(lines "$GONE")
@@ -222,9 +225,9 @@ ui tap "Restore" 10 || fail "No Restore"
 for _ in $(seq 60); do NOW=$(lines "$GONE"); [ "$NOW" -gt "$AFTER" ] && break; sleep 1; done
 if [ "$NOW" -gt "$AFTER" ]; then echo "::notice title=Restored::The transcript went on by itself, from $AFTER to $NOW lines"
 else problem "The transcript did not go on after restoring"; fi
-ui tap "Back" 10 || fail "No way back from Recently Deleted"
+step "Back" "Recording actions" || fail "No way back from Recently Deleted"
 to_trash
-ui tap "Delete forever" 15 || fail "The recording is not in Recently Deleted"
+step "Delete forever" "Delete permanently?" || fail "No confirmation for deleting forever"
 if finished "$GONE"; then fail "The transcript was finished before the recording was deleted, so this proves nothing"; fi
 BUSY=$(adb shell pidof "$PKG:transcribe" | tr -d '\r' || true)
 ui tap "Delete forever" 10 || fail "No confirmation for deleting forever"
@@ -238,9 +241,9 @@ MIXED=20260101_120000_IN.ogg
 only_recording "$MIXED" 30
 write_until_busy "$MIXED" "12:00"
 adb shell input keyevent KEYCODE_BACK
-ui tap "Settings" 15 || fail "No Settings"
-ui tap "Transcripts" 15 || fail "No Transcripts page"
-ui tap "Language spoken" 15 || fail "No language choice"
+sleep 2; step "Settings" "Transcripts" || fail "No Settings"
+step "Transcripts" "Write down calls" || fail "No Transcripts page"
+step "Language spoken" "French" || fail "No language choice"
 ui tap "French" 10 || fail "French is not offered"
 if finished "$MIXED"; then fail "The transcript was finished before the language changed, so this proves nothing"; fi
 sleep 3

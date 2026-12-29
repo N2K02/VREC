@@ -12,7 +12,9 @@ internal class ShellRemovals(private val file: File) {
     private fun names(): Set<String> = runCatching { file.readLines().filter(String::isNotBlank).toSet() }.getOrDefault(emptySet())
 
     fun imported(name: String) = change { it + name }
-    fun confirmed(name: String) = change { it - name }
+
+    /** The original is gone, so a name that couldn't be cleared does no harm and must not look like a failed import. */
+    fun confirmed(name: String) { runCatching { change { it - name } } }
 
     /** The person deleted this recording after it was imported: only its shell original is left to remove. */
     fun deletedSince(name: String, inLibrary: Boolean): Boolean = !inLibrary && name in names()
