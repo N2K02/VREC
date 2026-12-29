@@ -16,10 +16,29 @@ def nodes():
         adb("shell", "uiautomator dump /sdcard/ui.xml")
         text = adb("exec-out", "cat", "/sdcard/ui.xml")
         try:
-            return list(ET.fromstring(text).iter("node"))
+            found = list(ET.fromstring(text).iter("node"))
         except ET.ParseError:
             time.sleep(1)
+            continue
+        if not another_app_is_slow(found):
+            return found
     return []
+
+
+def another_app_is_slow(found):
+    """Android's own launcher can hang on a busy emulator, and its message covers VREC."""
+    message = next((n.get("text") for n in found if "isn't responding" in (n.get("text") or "")), "")
+    answer = next((n for n in found if n.get("text") == "Wait"), None)
+    if not message or message.lower().startswith("vrec") or answer is None:
+        return False
+    tap(answer)
+    time.sleep(2)
+    return True
+
+
+def tap(node):
+    left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+    adb("shell", f"input tap {(left + right) // 2} {(top + bottom) // 2}")
 
 
 def label(node):
@@ -41,8 +60,7 @@ def main():
         hits = find(words)
         if hits:
             if action == "tap":
-                left, top, right, bottom = map(int, re.findall(r"\d+", hits[-1].get("bounds")))
-                adb("shell", f"input tap {(left + right) // 2} {(top + bottom) // 2}")
+                tap(hits[-1])
             return 0
         if time.time() > deadline:
             print(f"Not on screen: {words}\n" + "\n".join(filter(None, map(label, nodes()))), file=sys.stderr)
