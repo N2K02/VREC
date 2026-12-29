@@ -1,0 +1,46 @@
+name: Transcript probe (temporary)
+on:
+  push:
+    branches: [transcript-probe, transcript-probe-new]
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Enable hardware acceleration
+        run: |
+          sudo chmod 666 /dev/kvm
+          command -v ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+      - name: Record and transcribe calls with the minified release build
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 6144M
+          disk-size: 8G
+          script: bash .github/scripts/release-check.sh
+      - name: Keep the screens of this run
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-screens
+          path: ${{ runner.temp }}/vrec-check/shots
+          retention-days: 5
+          if-no-files-found: ignore
