@@ -48,6 +48,7 @@ root
 adb logcat -G 16M
 adb install -r "$APK"
 adb logcat -c; adb logcat -b crash -c
+adb shell settings put global hide_error_dialogs 1  # Another app being slow must not cover this one.
 
 # --- Start ---------------------------------------------------------------
 open_app; alive "First start without permissions"
@@ -212,8 +213,8 @@ STALE=$(left_of 20260101_100000)
 [ -z "$STALE" ] || problem "Transcripts of recordings that no longer exist are still there: $STALE"
 adb shell input keyevent KEYCODE_BACK
 to_trash() { # from the list to Recently Deleted, with the only recording in it
-  sleep 2; step "Recording actions" "Choose contact" || fail "No recording actions"
-  step "Delete recording" "Move to trash" || fail "No delete action"
+  sleep 2; step "More recording options" "Delete all recordings" || fail "No library menu"
+  step "Delete all recordings" "Move to trash" || fail "No delete action"
   step "Move to trash" "0 saved" || fail "The recording was not moved to the trash"
   step "More recording options" "Recently Deleted" || fail "No library menu"
   step "Recently Deleted" "Delete forever" || fail "The recording is not in Recently Deleted"
