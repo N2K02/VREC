@@ -1,0 +1,107 @@
+name: Transcript probe (temporary)
+on:
+  push:
+    branches: [transcript-probe, transcript-probe-new]
+permissions:
+  contents: read
+  packages: read
+concurrency:
+  group: probe-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    env:
+      N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Verify shell-side answered-call state machine
+        run: |
+          mkdir -p "$RUNNER_TEMP/vrec-shell-regression"
+          javac -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/AnsweredCallGate.java \
+            shellserver/tests/AnsweredCallGateTest.java
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.AnsweredCallGateTest
+          javac -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/CallStates.java \
+            shellserver/tests/CallStatesTest.java
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.CallStatesTest
+          javac -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/PcmChannelHealth.java \
+            shellserver/tests/PcmChannelHealthTest.java \
+            shellserver/src/com/genymobile/scrcpy/audio/AudioReadGuard.java \
+            shellserver/tests/AudioReadGuardTest.java
+          javac -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/VoipMicHealth.java \
+            shellserver/tests/VoipMicHealthTest.java \
+            shellserver/src/com/vrec/app/shell/PcmRing.java \
+            shellserver/tests/PcmRingTest.java
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.VoipMicHealthTest
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.PcmRingTest
+          javac -cp "$RUNNER_TEMP/vrec-shell-regression" -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/CaptureHealthFile.java \
+            shellserver/tests/CaptureHealthFileTest.java
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.CaptureHealthFileTest
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.PcmChannelHealthTest
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.genymobile.scrcpy.audio.AudioReadGuardTest
+          javac -d "$RUNNER_TEMP/vrec-shell-regression" \
+            shellserver/src/com/vrec/app/shell/RecordingTransfer.java \
+            shellserver/tests/RecordingTransferTest.java
+          java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.RecordingTransferTest
+      - name: Compile and test without publishing
+        run: |
+          if [ -f ./gradlew ]; then
+            chmod +x ./gradlew
+            ./gradlew --no-daemon testDebugUnitTest lintDebug assembleDebug
+          else
+            gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+          fi
+          test -s app/build/outputs/apk/debug/app-debug.apk
+      - name: Print Android lint errors on failure
+        if: failure()
+        run: |
+          report=$(find app/build -name lint-results-debug.txt -print -quit 2>/dev/null || true)
+          if [ -n "$report" ]; then
+            grep -E -A 3 ': Error:' "$report" || true
+          fi
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN || github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Enable hardware acceleration
+        run: |
+          sudo chmod 666 /dev/kvm
+          command -v ffmpeg || { sudo apt-get update -q; sudo apt-get install -yq ffmpeg; }
+      - name: Record and transcribe calls with the minified release build
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          ram-size: 6144M
+          disk-size: 8G
+          script: bash .github/scripts/release-check.sh
+      - name: Keep the screens of this run
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: emulator-screens
+          path: ${{ runner.temp }}/vrec-check/shots
+          retention-days: 5
+          if-no-files-found: ignore
