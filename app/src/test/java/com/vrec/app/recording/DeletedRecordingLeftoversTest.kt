@@ -66,4 +66,16 @@ class DeletedRecordingLeftoversTest {
         assertTrue(import.indexOf("removals.deletedSince(name") in 0 until published)
         assertEquals("Every confirmed removal of an imported original is noted", 3, Regex("removals\\.confirmed\\(name\\)").findAll(import).count())
     }
+
+    @Test fun aPreviewMadeDuringTheDeletionIsRemovedAgain() {
+        fun source(path: String) = listOf(File("app/src/main/java/com/vrec/app/$path"), File("src/main/java/com/vrec/app/$path"))
+            .first { it.isFile }.readText()
+        val prepare = source("recording/RecordingWaveform.kt").substringAfter("fun prepare(").substringBefore("fun isReady(")
+        val written = prepare.indexOf("atomic.finishWrite(output)")
+        val checked = prepare.indexOf("if (!file.isFile || WaveformFiles.identity(file) != before) atomic.delete()")
+        assertTrue("Looked at again once it is written", written in 0 until checked)
+        // Restoring asks for the rest of the transcript, and only after the audio is back.
+        val restore = source("recording/Recordings.kt").substringAfter("fun restore(").substringBefore("fun deleteTrashed(")
+        assertTrue(restore.indexOf("Transcripts.onRecordingRestored(context)") > restore.indexOf("RecordingTrashFiles.move("))
+    }
 }

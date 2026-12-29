@@ -395,6 +395,20 @@ class TranscriptSafetyTest {
         assertTrue(third.stopped && other.stopped)
     }
 
+    @Test fun aRequestMadeWhileTheLastRunEndsIsNotForgotten() {
+        record(); ask()
+        assertFalse(run())
+        assertEquals(emptySet<TranscriptTurn>(), files.turns())
+        // The run found nothing more to do, and before the job was over somebody tapped "Write again".
+        ask()
+        assertEquals(setOf(TranscriptTurn.NOW), files.turns())
+        val service = listOf(File("app/src/main/java/com/vrec/app/transcript/TranscriptService.kt"),
+            File("src/main/java/com/vrec/app/transcript/TranscriptService.kt")).first { it.isFile }.readText()
+        val end = service.substringAfter("if (!run.stopped) jobFinished(params, later ||").substringBefore("}")
+        assertTrue("The job looks once more before it ends", "turn in TranscriptStore.files(this).turns()" in end)
+        assertTrue("Without the model there is nothing to come back for", "TranscriptModelStore.ready(this) &&" in end)
+    }
+
     // --- Everything at once ---
 
     @Test fun nothingMixesOrComesBackWhateverHappensInBetween() {
