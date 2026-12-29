@@ -46,8 +46,7 @@ object Transcripts {
     fun setAutomatic(context: Context, on: Boolean) {
         Prefs.of(context).edit().putBoolean(AUTOMATIC, on).apply()
         if (on) refresh(context) else {
-            TranscriptQueue.names(context).mapNotNull { TranscriptQueue.get(context, it) }
-                .filter { it.turn != TranscriptTurn.NOW }.forEach { TranscriptQueue.remove(context, it.audioName) }
+            files(context).drop { it.turn != TranscriptTurn.NOW }
             listOf(TranscriptTurn.NEW, TranscriptTurn.OLDER).forEach { jobs(context).cancel(it.jobId) }
         }
     }
@@ -59,9 +58,10 @@ object Transcripts {
 
     internal fun setLanguage(context: Context, language: SpokenLanguage) {
         Prefs.of(context).edit().putString(LANGUAGE, language.code).apply()
-        // Work already waiting follows the new choice too.
-        TranscriptQueue.names(context).mapNotNull { TranscriptQueue.get(context, it) }
-            .forEach { TranscriptQueue.put(context, it.copy(language = language.code)) }
+        // Waiting and running work follows the new choice too. Finished transcripts stay as they are.
+        files(context).changeLanguage(language.code)
+        announce(context)
+        schedule(context)
     }
 
     /** Frees the space again. Transcripts already made are kept. */
@@ -78,13 +78,14 @@ object Transcripts {
     /** Called once a finished recording and its details are safely saved. */
     fun onRecordingSaved(context: Context, audio: File) {
         if (!isOn(context) || !automatic(context)) return
-        ask(context, audio, TranscriptTurn.NEW)
+        fill(context, audio, TranscriptTurn.NEW)
+        schedule(context)
     }
 
     /** Someone tapped "Write transcript", or wants it written again. */
     fun request(context: Context, audio: File) {
-        TranscriptStore.delete(context, audio.name)
-        ask(context, audio, TranscriptTurn.NOW)
+        files(context).askAgain(audio.name) { newRequest(context, audio, TranscriptTurn.NOW) }
+        schedule(context)
     }
 
     /** Fill in what is missing and pick up work a restart left behind. Safe to call often. */
@@ -93,28 +94,34 @@ object Transcripts {
         // Quit also ends a download; opening VREC again picks it up where it stopped.
         if (!TranscriptModelStore.ready(context)) { TranscriptModelWorker.start(context); return }
         if (automatic(context)) {
-            val waiting = TranscriptQueue.names(context).toSet()
+            val waiting = files(context).requests().mapTo(HashSet()) { it.audioName }
             RecordingStore.list(context).map { it.file }
                 .filter { it.name !in waiting && TranscriptStore.read(context, it)?.complete != true }
-                .forEach { put(context, it, TranscriptTurn.OLDER) }
+                .forEach { fill(context, it, TranscriptTurn.OLDER) }
         }
         schedule(context)
     }
 
-    private fun ask(context: Context, audio: File, turn: TranscriptTurn) {
-        put(context, audio, turn)
-        schedule(context)
+    /** A recording came back from the trash, and its unfinished transcript with it. */
+    fun onRecordingRestored(context: Context) = refresh(context)
+
+    private fun fill(context: Context, audio: File, turn: TranscriptTurn) {
+        files(context).askIfMissing(audio.name) {
+            // Looked at again here, because somebody may just have switched it off.
+            if (isOn(context) && automatic(context)) newRequest(context, audio, turn) else null
+        }
     }
 
-    private fun put(context: Context, audio: File, turn: TranscriptTurn) {
-        TranscriptQueue.put(context, TranscriptRequest(audio.name, turn, modelFor(context).id, language(context).code))
-    }
+    private fun newRequest(context: Context, audio: File, turn: TranscriptTurn) =
+        TranscriptRequest(audio.name, turn, modelFor(context).id, language(context).code)
+
+    private fun files(context: Context) = TranscriptStore.files(context)
 
     /** One job per kind of work, so waiting for a charger never holds up what somebody asked for. */
     internal fun schedule(context: Context) {
         if (!isOn(context) || !TranscriptModelStore.ready(context)) return
         val jobs = jobs(context)
-        TranscriptQueue.turns(context).forEach { turn ->
+        files(context).turns().forEach { turn ->
             // Scheduling a job that is already running would stop it.
             if (jobs.getPendingJob(turn.jobId) != null) return@forEach
             val scheduled = turn == TranscriptTurn.NOW && Build.VERSION.SDK_INT >= 31 &&
@@ -145,7 +152,7 @@ object Transcripts {
 
     private fun stopWork(context: Context) {
         TranscriptTurn.entries.forEach { jobs(context).cancel(it.jobId) }
-        TranscriptQueue.names(context).forEach { TranscriptQueue.remove(context, it) }
+        files(context).drop { true }
     }
 
     private fun jobs(context: Context) = context.getSystemService(JobScheduler::class.java)

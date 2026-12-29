@@ -10,10 +10,20 @@ import com.k2fsa.sherpa.onnx.VadModelConfig
 import java.io.File
 import kotlin.math.abs
 
-/** Listens to 16 kHz audio and hands back what was said, stretch by stretch. Runs without internet. */
-internal class SpeechEngine(folder: File, val model: TranscriptModel, val language: String, val threads: Int) : AutoCloseable {
+/** What the writer needs from a speech model. */
+internal interface Speech : AutoCloseable {
     class Heard(val startSample: Long, val endSample: Long, val text: String)
 
+    val speaking: Boolean
+    val nothingWaiting: Boolean
+    fun reset()
+    fun listen(samples: FloatArray)
+    fun finish()
+    fun next(): Heard?
+}
+
+/** Listens to 16 kHz audio and hands back what was said, stretch by stretch. Runs without internet. */
+internal class SpeechEngine(folder: File, model: TranscriptModel, language: String, threads: Int) : Speech {
     private val recognizer = OfflineRecognizer(config = OfflineRecognizerConfig(
         modelConfig = OfflineModelConfig(
             whisper = OfflineWhisperModelConfig(
@@ -35,19 +45,19 @@ internal class SpeechEngine(folder: File, val model: TranscriptModel, val langua
         sampleRate = SpeechSamples.RATE, numThreads = 1,
     ))
 
-    val speaking: Boolean get() = voice.isSpeechDetected()
-    val nothingWaiting: Boolean get() = voice.empty()
+    override val speaking: Boolean get() = voice.isSpeechDetected()
+    override val nothingWaiting: Boolean get() = voice.empty()
 
     /** A new recording. */
-    fun reset() { voice.clear(); voice.reset() }
+    override fun reset() { voice.clear(); voice.reset() }
 
-    fun listen(samples: FloatArray) = voice.acceptWaveform(samples)
+    override fun listen(samples: FloatArray) = voice.acceptWaveform(samples)
 
     /** No more audio is coming. */
-    fun finish() = voice.flush()
+    override fun finish() = voice.flush()
 
     /** The next finished stretch of speech, written down; null when there is none waiting. */
-    fun next(): Heard? {
+    override fun next(): Speech.Heard? {
         if (voice.empty()) return null
         val segment = voice.front()
         voice.pop()
@@ -56,7 +66,7 @@ internal class SpeechEngine(folder: File, val model: TranscriptModel, val langua
         try {
             stream.acceptWaveform(louder(segment.samples), SpeechSamples.RATE)
             recognizer.decode(stream)
-            return Heard(start, start + segment.samples.size, recognizer.getResult(stream).text)
+            return Speech.Heard(start, start + segment.samples.size, recognizer.getResult(stream).text)
         } finally {
             stream.release()
         }

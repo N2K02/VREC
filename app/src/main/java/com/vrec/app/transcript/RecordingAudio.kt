@@ -9,9 +9,20 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 
+/** A recording as 16 kHz sound. */
+internal interface CallSound {
+    fun durationMs(): Long
+
+    /**
+     * Reads from [fromMs] to the end. [use] gets the time of the first sample of the whole reading
+     * and one chunk of 16 kHz audio, and returns false to stop. True when the end was reached.
+     */
+    fun read(fromMs: Long, use: (firstMs: Long, samples: FloatArray) -> Boolean): Boolean
+}
+
 /** Decodes a saved recording piece by piece into what the speech model listens to. */
-internal class RecordingAudio(private val file: File) {
-    fun durationMs(): Long = open().let { (extractor, format) ->
+internal class RecordingAudio(private val file: File) : CallSound {
+    override fun durationMs(): Long = open().let { (extractor, format) ->
         try { if (format.containsKey(MediaFormat.KEY_DURATION)) format.getLong(MediaFormat.KEY_DURATION) / 1000 else 0L }
         finally { extractor.release() }
     }
@@ -34,11 +45,7 @@ internal class RecordingAudio(private val file: File) {
         }
     }
 
-    /**
-     * Reads from [fromMs] to the end. [use] gets the time of the first sample of the whole reading
-     * and one chunk of 16 kHz audio, and returns false to stop. True when the end was reached.
-     */
-    fun read(fromMs: Long, use: (firstMs: Long, samples: FloatArray) -> Boolean): Boolean {
+    override fun read(fromMs: Long, use: (firstMs: Long, samples: FloatArray) -> Boolean): Boolean {
         val (extractor, format) = open()
         var codec: MediaCodec? = null
         try {

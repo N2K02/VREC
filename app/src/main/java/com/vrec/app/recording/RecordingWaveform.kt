@@ -9,7 +9,6 @@ import android.media.MediaFormat
 import android.os.SystemClock
 import android.util.LruCache
 import java.io.File
-import java.security.MessageDigest
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.nio.ByteOrder
@@ -30,20 +29,17 @@ object RecordingWaveform {
     private const val CACHE_VERSION = 2
     private const val MAGIC = 0x56525746 // VRWF
 
-    private fun identity(file: File): String =
-        file.canonicalPath + ":" + file.length() + ":" + file.lastModified()
+    private fun cacheDir(context: Context) = File(context.filesDir, "waveform_cache")
 
-    private fun cacheFile(context: Context, file: File): File {
-        val digest = MessageDigest.getInstance("SHA-256")
-            .digest(identity(file).toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        return File(File(context.filesDir, "waveform_cache"), "$digest.wf")
-    }
+    private fun cacheFile(context: Context, file: File) = File(cacheDir(context), WaveformFiles.name(file))
+
+    /** Erase the previews of recordings that are no longer in [library]. */
+    fun prune(context: Context, library: File) = WaveformFiles.prune(cacheDir(context), library)
 
     /** Read only the stored peaks; never decodes audio or blocks on a codec. */
     fun cached(context: Context, file: File): FloatArray? {
         if (!file.isFile || file.length() <= 0L) return null
-        val key = identity(file)
+        val key = WaveformFiles.identity(file)
         synchronized(cache) { cache.get(key) }?.let { return it.copyOf() }
         val stored = cacheFile(context, file)
         if (!stored.isFile) return null
@@ -66,9 +62,9 @@ object RecordingWaveform {
     /** Decode once and persist compact validated peaks. Saved audio is never modified. */
     fun prepare(context: Context, file: File): FloatArray? {
         cached(context, file)?.let { return it }
-        val before = identity(file)
+        val before = WaveformFiles.identity(file)
         val peaks = calculate(file) ?: return null
-        if (!file.isFile || identity(file) != before) return null
+        if (!file.isFile || WaveformFiles.identity(file) != before) return null
         val target = cacheFile(context, file)
         if (!target.parentFile.exists() && !target.parentFile.mkdirs()) return peaks
         val atomic = AtomicFile(target)
@@ -82,6 +78,8 @@ object RecordingWaveform {
             peaks.forEach(stream::writeFloat)
             stream.flush()
             atomic.finishWrite(output)
+            // Deleted or moved while this was being written: don't leave its preview behind.
+            if (!file.isFile || WaveformFiles.identity(file) != before) atomic.delete()
         } catch (_: Exception) {
             if (output != null) runCatching { atomic.failWrite(output) }
         }

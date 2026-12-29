@@ -55,7 +55,6 @@ import com.vrec.app.transcript.SpokenLanguage
 import com.vrec.app.transcript.Transcript
 import com.vrec.app.transcript.TranscriptModelStore
 import com.vrec.app.transcript.TranscriptModelWorker
-import com.vrec.app.transcript.TranscriptQueue
 import com.vrec.app.transcript.TranscriptRequest
 import com.vrec.app.transcript.TranscriptStore
 import com.vrec.app.transcript.TranscriptTurn
@@ -154,7 +153,7 @@ internal fun TranscriptSection(rec: Recording, canSeek: Boolean, onSeek: (Long) 
         value = withContext(Dispatchers.IO) {
             val transcript = TranscriptStore.read(context, rec.file)
             TranscriptView(transcript, transcript?.takeIf { it.complete }?.let { CallInsightsReader.read(it.lines) },
-                TranscriptQueue.get(context, rec.file.name), TranscriptModelStore.ready(context))
+                TranscriptStore.request(context, rec.file.name), TranscriptModelStore.ready(context))
         }
     }
     val current = view ?: return
