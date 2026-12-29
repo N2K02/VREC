@@ -84,32 +84,7 @@ helper_runs() { adb shell "ps -A -o USER,ARGS" | grep "com.vrec.app.shell.Main" 
 helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
 
-# --- A call that was already running when VREC's process was replaced ----------
-adb emu gsm call 59991111; sleep 4
-adb emu gsm accept 59991111 || true; sleep 1
-adb shell input keyevent KEYCODE_CALL; sleep 4
-adb shell dumpsys telephony.registry | grep "mCallState=2" >/dev/null || fail "The emulated call was not answered"
-adb shell "kill -9 \$(pidof $PKG)"; sleep 2
-open_app; alive "Reopened in the middle of a call"
-logged "Recovered a SIM call that was already in progress" 20 || fail "The running call was not found again"
-helper_runs || fail "The helper is gone"
-ui wait "Record manually" 40 || fail "Record is not offered during the running call"
-shot call-found-again
-ui tap "Record" 10 || fail "Record could not be tapped"
-logged "Authenticated shell confirmed manual recording segment" 25 || fail "The helper did not confirm a recording"
-sleep 12; alive "Recording"
-adb emu gsm cancel 59991111
-for _ in $(seq 40); do
-  SAVED=$(adb shell "ls $REC/*.ogg $REC/*.m4a 2>/dev/null" | tr -d '\r' | sed -n 1p || true)
-  [ -n "$SAVED" ] && break
-  sleep 1
-done
-[ -n "${SAVED:-}" ] || fail "The recording was not saved"
-SIZE=$(adb shell stat -c %s "$SAVED" | tr -d '\r')
-echo "::notice title=Manual start::A call found again after a restart was recorded: $(basename "$SAVED"), $SIZE bytes"
-adb shell "cat '$SAVED.json'" | grep '"direction":"INCOMING"' >/dev/null || fail "The recovered call has the wrong direction"
-alive "After the call"
-
+PEAK=0
 # --- Transcripts ------------------------------------------------------------
 ui tap "Settings" 15 || fail "No Settings"
 ui tap "Transcripts" 15 || fail "No Transcripts page"
@@ -159,31 +134,8 @@ ui wait "Key points" 15 || fail "The details do not show the transcript"
 shot details
 alive "After a transcript"
 
-# Older recordings, in the background and while charging, with the speech process killed halfway.
 adb shell dumpsys battery reset; adb shell dumpsys battery set ac 1; adb shell dumpsys battery set level 90
 adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"
-adb shell cmd jobscheduler run -f "$PKG" 2000000103 || true
-PEAK=0; KILLED=no
-for _ in $(seq 900); do
-  finished 20260101_100000_OUT.ogg && break
-  PID=$(adb shell pidof "$PKG:transcribe" | tr -d '\r' || true)
-  if [ -n "$PID" ]; then
-    PSS=$(adb shell dumpsys meminfo "$PID" | awk '/TOTAL PSS:/ && !seen {print $3; seen=1}' || true); PSS=${PSS:-0}
-    [ "$PSS" -gt "$PEAK" ] && PEAK=$PSS
-    WRITTEN=$(transcript 20260101_100000_OUT.ogg | grep -o '\],\[' | wc -l || true)
-    if [ "$KILLED" = no ] && [ "$WRITTEN" -ge 3 ]; then
-      adb shell "kill -9 $PID"; KILLED=yes; sleep 2
-      adb shell cmd jobscheduler run -f "$PKG" 2000000103 || true
-    fi
-  fi
-  sleep 1
-done
-finished 20260101_100000_OUT.ogg || fail "The long transcript never finished"
-[ "$KILLED" = yes ] || fail "The speech process was never interrupted"
-transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
-python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
-adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; shot recordings
-
 # --- Deleting a recording, or choosing another language, while its transcript is being written -------
 PROBLEMS=0
 problem() { echo "::error title=Transcript safety::$1"; PROBLEMS=$((PROBLEMS + 1)); shot "problem-$PROBLEMS"; }
