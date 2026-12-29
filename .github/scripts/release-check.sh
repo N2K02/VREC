@@ -241,7 +241,8 @@ MIXED=20260101_120000_IN.ogg
 only_recording "$MIXED" 30
 write_until_busy "$MIXED" "12:00"
 adb shell input keyevent KEYCODE_BACK
-sleep 2; step "Settings" "Transcripts" || fail "No Settings"
+sleep 2; ui tap "Settings" 15 || fail "No Settings"
+sleep 3
 step "Transcripts" "Write down calls" || fail "No Transcripts page"
 step "Language spoken" "French" || fail "No language choice"
 ui tap "French" 10 || fail "French is not offered"
