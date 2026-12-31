@@ -111,9 +111,9 @@ dependencies {
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-        implementation("dev.n2k02:updater:0.1.49")
-    implementation("dev.n2k02:adb-core:0.1.10")
+    implementation("dev.n2k02:theme:0.1.21")
+        implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:adb-core:0.1.11")
 }
 
 
@@ -141,10 +141,12 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.11")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
-            val selectedVersions = configurations.getByName(configurationName)
+            val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
+            val selectedVersions = resolvedModules
                 .filter { it.group == "androidx.compose.material3" && it.name == "material3" }
                 .map { it.version }
                 .distinct()
@@ -152,8 +154,15 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
                 "$configurationName resolved Material 3 $selectedVersions instead of $expected; " +
                     "this can crash ModalBottomSheet with NoSuchMethodError."
             }
+            sharedPins.forEach { (name, pin) ->
+                val versions = resolvedModules.filter { it.group == "dev.n2k02" && it.name == name }
+                    .map { it.version }.distinct()
+                check(versions == listOf(pin)) {
+                    "$configurationName resolved dev.n2k02:$name $versions instead of $pin"
+                }
+            }
         }
-        println("Compose Material 3 compile/runtime ABI verified at $expected")
+        println("Compose Material 3 compile/runtime ABI verified at $expected; shared pins $sharedPins")
     }
 }
 
