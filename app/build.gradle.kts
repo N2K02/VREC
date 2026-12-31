@@ -2,7 +2,7 @@ import java.security.MessageDigest
 
 plugins {
     id("com.android.application")
-    id("org.jetbrains.kotlin.plugin.compose") version "2.4.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
 }
 
 // Release builds get their version from CI (-PappVersion=1.x). Local builds default to 0.1,
@@ -84,36 +84,36 @@ android {
 dependencies {
     implementation("dev.rikka.shizuku:api:13.1.5")
     implementation("dev.rikka.shizuku:provider:13.1.5")
-    val composeBom = platform("androidx.compose:compose-bom:2026.11.01")
+    val composeBom = platform("androidx.compose:compose-bom:2026.12.00")
     implementation(composeBom)
     androidTestImplementation(composeBom)
-    implementation("androidx.activity:activity-compose:1.9.2")
+    implementation("androidx.activity:activity-compose:1.13.1")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     // Match n2k02theme and n2k02updater's Material 3 ABI. A stale 1.3.0 runtime
     // crashes when users open ModalBottomSheet with NoSuchMethodError.
-    implementation("androidx.compose.material3:material3:1.6.0-alpha01")
+    implementation("androidx.compose.material3:material3:1.6.0-alpha03")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0")
     implementation("androidx.work:work-runtime-ktx:2.12.0") // persistent periodic ADB watchdog
-    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.6")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.11.1")
     implementation("androidx.compose.material:material-icons-extended")
     // Apache-2.0 alternative of libadb; TLS pairing and X509 identity dependencies.
     implementation("com.github.MuntashirAkon:libadb-android:3.1.1")
     implementation("org.bouncycastle:bcprov-jdk15to18:1.87")
     implementation("org.bouncycastle:bcpkix-jdk15to18:1.87")
-    implementation("org.conscrypt:conscrypt-android:2.9.0")
+    implementation("org.conscrypt:conscrypt-android:2.10.0")
     // Speech recognition on the phone itself (Apache-2.0). Nothing is sent anywhere.
     implementation("com.k2fsa.sherpa.onnx:sherpa-onnx-static-link-onnxruntime:1.13.8@aar")
     testImplementation("junit:junit:4.13.2")
-    testImplementation("org.json:json:20240303")
+    testImplementation("org.json:json:20261213")
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
-    implementation("dev.n2k02:theme:0.1.20")
-        implementation("dev.n2k02:updater:0.1.49")
-    implementation("dev.n2k02:adb-core:0.1.8")
+    implementation("dev.n2k02:theme:0.1.21")
+        implementation("dev.n2k02:updater:0.1.52")
+    implementation("dev.n2k02:adb-core:0.1.11")
 }
 
 
@@ -140,11 +140,13 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     group = "verification"
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
-        val expected = "1.6.0-alpha01"
-        listOf("debugCompileClasspath", "debugRuntimeClasspath").forEach { configurationName ->
-            val selectedVersions = configurations.getByName(configurationName)
+        val expected = "1.6.0-alpha03"
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.11")
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
+            val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
+            val selectedVersions = resolvedModules
                 .filter { it.group == "androidx.compose.material3" && it.name == "material3" }
                 .map { it.version }
                 .distinct()
@@ -152,8 +154,15 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
                 "$configurationName resolved Material 3 $selectedVersions instead of $expected; " +
                     "this can crash ModalBottomSheet with NoSuchMethodError."
             }
+            sharedPins.forEach { (name, pin) ->
+                val versions = resolvedModules.filter { it.group == "dev.n2k02" && it.name == name }
+                    .map { it.version }.distinct()
+                check(versions == listOf(pin)) {
+                    "$configurationName resolved dev.n2k02:$name $versions instead of $pin"
+                }
+            }
         }
-        println("Compose Material 3 compile/runtime ABI verified at $expected")
+        println("Compose Material 3 compile/runtime ABI verified at $expected; shared pins $sharedPins")
     }
 }
 
@@ -210,4 +219,5 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
 }

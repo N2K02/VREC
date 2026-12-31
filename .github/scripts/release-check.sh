@@ -9,6 +9,9 @@ DATA=/data/data/$PKG
 REC=/sdcard/Android/data/$PKG/files/recordings
 HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="${RUNNER_TEMP:-/tmp}/vrec-check"; mkdir -p "$WORK"
+reliability() { python3 "$HERE/reliability_smoke.py" "$@"; }
+reliability self-test
+python3 "$HERE/ui.py" self-test
 ui() { python3 "$HERE/ui.py" "$@"; }
 shot() { mkdir -p "$WORK/shots"; adb exec-out screencap -p > "$WORK/shots/$1.png" || true; }
 
@@ -50,7 +53,7 @@ adb install -r "$APK"
 adb logcat -c; adb logcat -b crash -c
 
 # --- Start ---------------------------------------------------------------
-open_app; alive "First start without permissions"
+reliability start "$PKG" "$WORK/shots" cold-start; alive "First start without permissions"
 for p in READ_PHONE_STATE READ_CALL_LOG READ_CONTACTS RECORD_AUDIO POST_NOTIFICATIONS; do
   adb shell pm grant "$PKG" "android.permission.$p"
 done
@@ -79,7 +82,8 @@ EOF
 adb push "$WORK/start-helper.sh" /data/local/tmp/start-helper.sh >/dev/null
 adb shell "chown shell:shell /data/local/tmp/start-helper.sh; su 2000 sh /data/local/tmp/start-helper.sh"
 sleep 4
-helper_runs() { adb shell "ps -A -o USER,ARGS" | grep "com.vrec.app.shell.Main" | grep "^shell" >/dev/null; }
+helper_pid() { adb shell "ps -A -o USER,PID,ARGS" | awk '$1 == "shell" && /com[.]vrec[.]app[.]shell[.]Main/ {print $2}'; }
+helper_runs() { [ -n "$(helper_pid)" ]; }
 helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
 
@@ -92,11 +96,23 @@ adb shell "kill -9 \$(pidof $PKG)"; sleep 2
 open_app; alive "Reopened in the middle of a call"
 logged "Recovered a SIM call that was already in progress" 20 || fail "The running call was not found again"
 helper_runs || fail "The helper is gone"
+open_app # keep the recovered call running, but bring VREC above the system call UI
 ui wait "Record manually" 40 || fail "Record is not offered during the running call"
-shot call-found-again
+reliability screen "$PKG" "$WORK/shots" call-found-again "Record manually" || fail "Could not capture VREC while the recovered call is active"
 ui tap "Record" 10 || fail "Record could not be tapped"
 logged "Authenticated shell confirmed manual recording segment" 25 || fail "The helper did not confirm a recording"
 sleep 12; alive "Recording"
+# Quit during an authenticated active recording must not tear down or restart the helper.
+ACTIVE_HELPER=$(helper_pid)
+ACTIVE_APP=$(adb shell pidof "$PKG" | tr -d '\r')
+[ -n "$ACTIVE_HELPER" ] && [ -n "$ACTIVE_APP" ] || fail "Active recording process missing"
+ui tap "Quit" 10 || fail "Quit not offered during recording"
+sleep 2; alive "Quit refused during recording"
+[ "$(helper_pid)" = "$ACTIVE_HELPER" ] || fail "Active recording helper stopped or restarted by Quit"
+[ "$(adb shell pidof "$PKG" | tr -d '\r')" = "$ACTIVE_APP" ] || fail "App restarted after active Quit"
+ui wait "Quit" 10 || fail "Active Quit closed the app"
+adb shell dumpsys telephony.registry | grep "mCallState=2" >/dev/null || fail "Active Quit ended the call"
+echo "::notice title=Active recording Quit::The active call and original recorder stayed running"
 adb emu gsm cancel 59991111
 for _ in $(seq 40); do
   SAVED=$(adb shell "ls $REC/*.ogg $REC/*.m4a 2>/dev/null" | tr -d '\r' | sed -n 1p || true)
@@ -105,6 +121,7 @@ for _ in $(seq 40); do
 done
 [ -n "${SAVED:-}" ] || fail "The recording was not saved"
 SIZE=$(adb shell stat -c %s "$SAVED" | tr -d '\r')
+[ "$SIZE" -gt 0 ] || fail "The saved call recording is empty"
 echo "::notice title=Manual start::A call found again after a restart was recorded: $(basename "$SAVED"), $SIZE bytes"
 adb shell "cat '$SAVED.json'" | grep '"direction":"INCOMING"' >/dev/null || fail "The recovered call has the wrong direction"
 alive "After the call"
@@ -119,7 +136,8 @@ for _ in $(seq 180); do
 done
 logged "Speech model ready" 1 || fail "The speech model was not downloaded"
 ui wait "Works without internet" 20 || fail "Settings does not say the model is ready"
-shot settings
+reliability screen "$PKG" "$WORK/shots" settings "Write down calls"
+reliability appearance "$PKG" "$WORK/shots" transcripts-dark-large "Transcripts"
 adb shell "du -sh $DATA/files/speech-model"
 
 # From here on the phone has no connection at all.
@@ -155,7 +173,7 @@ finished 20260101_090000_IN.ogg || fail "The short transcript never finished"
 transcript 20260101_090000_IN.ogg > "$WORK/short.json"
 python3 "$HERE/transcript_check.py" "short call" "$WORK/short.json" 0.25 1 "$SAID1" || fail "The short transcript is wrong"
 ui wait "Key points" 15 || fail "The details do not show the transcript"
-shot details
+reliability screen "$PKG" "$WORK/shots" details "Key points"
 alive "After a transcript"
 
 # Older recordings, in the background and while charging, with the speech process killed halfway.
@@ -181,7 +199,7 @@ finished 20260101_100000_OUT.ogg || fail "The long transcript never finished"
 [ "$KILLED" = yes ] || fail "The speech process was never interrupted"
 transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
 python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
-adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; shot recordings
+adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; reliability screen "$PKG" "$WORK/shots" recordings
 
 # --- Deleting a recording, or choosing another language, while its transcript is being written -------
 PROBLEMS=0
@@ -260,4 +278,9 @@ MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ && !seen {print $3; 
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"
 helper_runs || fail "The recording helper did not survive"
 alive "At the end"
+ui tap "Quit" 15 || fail "Quit control not found"
+for _ in $(seq 40); do helper_runs || break; sleep 1; done
+if helper_runs; then fail "Quit left the shell recording helper running"; fi
+reliability quiet "$PKG" "$WORK/shots" quit-idle
+if helper_runs; then fail "Shell helper restarted after Quit"; fi
 echo "The release build recorded a recovered call and wrote its transcripts offline."
