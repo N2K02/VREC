@@ -115,7 +115,7 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.52")
+        implementation("dev.n2k02:updater:0.1.54")
     implementation("dev.n2k02:adb-core:0.1.12")
 }
 
@@ -175,7 +175,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.52", "adb-core" to "0.1.12")
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.12")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
