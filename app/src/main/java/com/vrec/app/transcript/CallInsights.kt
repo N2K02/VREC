@@ -55,30 +55,50 @@ object CallInsightsReader {
     private val time = Regex("(?i)\\b(?:\\d{1,2}[:h]\\d{2}|\\d{1,2} ?(?:am|pm|a\\.m\\.|p\\.m\\.))(?!\\d)")
     private val email = Regex("[\\w.+-]+@[\\w-]+\\.[\\w.]+\\w")
 
+    // Compile the Unicode boundaries once. Cache each sentence's normalized text,
+    // token count and distinct words once per read rather than rescanning it for
+    // topic scoring, summary ranking, and every candidate comparison.
+    private val sentenceBoundary = Regex("(?<=[.!?…])(?<!\\b(?:Rs|Mr|Mrs|Ms|Dr)\\.)\\s+(?=\\S)")
+    private val wordBoundary = Regex("[^\\p{L}\\p{N}'’-]+")
+    private data class SentenceInfo(
+        val line: TranscriptLine,
+        val plain: String,
+        val tokenCount: Int,
+        val terms: Set<String>,
+        val followUpScore: Int,
+    )
+
     fun read(lines: List<TranscriptLine>): CallInsights {
-        val sentences = lines.flatMap(::sentences)
         val counts = HashMap<String, Int>()
         val shown = HashMap<String, String>()
-        sentences.forEach { s ->
-            words(s.text).forEach { (plain, original) ->
+        val sentences = lines.flatMap(::sentences).map { line ->
+            val tokens = words(line.text)
+            tokens.forEach { (plain, original) ->
                 counts[plain] = (counts[plain] ?: 0) + 1
-                // Keep the capital letter of a name rather than one from the start of a sentence.
+                // Keep the first observed spelling exactly as before.
                 if (plain !in shown) shown[plain] = original
             }
+            val plain = Transcript.plain(line.text)
+            SentenceInfo(line, plain, tokens.size, tokens.mapTo(linkedSetOf()) { it.first },
+                followUpScore(plain))
         }
         val topics = counts.entries.filter { it.value >= 2 && it.key.length >= 4 }
             .sortedWith(compareByDescending<Map.Entry<String, Int>> { it.value }.thenBy { it.key })
             .take(5).map { shown.getValue(it.key) }
-        val followUps = sentences.filter { followUpScore(it.text) >= 2 }
-            .distinctBy { Transcript.plain(it.text) }.take(MAX_FOLLOW_UPS)
+        // A concrete date/time is stronger evidence than an undated promise.
+        // Prefer deadline-specific quotes, then present the chosen lines in call order.
+        val followUps = sentences.withIndex().filter { it.value.followUpScore >= 2 }
+            .distinctBy { it.value.plain }
+            .sortedWith(compareByDescending<IndexedValue<SentenceInfo>> { it.value.followUpScore }.thenBy { it.index })
+            .take(MAX_FOLLOW_UPS).sortedBy { it.index }.map { it.value.line }
         val summary = sentences.withIndex()
-            .filter { words(it.value.text).size >= 3 }
-            .map { (index, s) -> index to score(s.text, counts) }
+            .filter { it.value.tokenCount >= 3 }
+            .map { (index, info) -> index to score(info, counts) }
             .sortedByDescending { it.second }
             .fold(emptyList<Int>()) { picked, (index, _) ->
-                if (picked.size >= MAX_SUMMARY || picked.any { similar(sentences[it].text, sentences[index].text) }) picked
+                if (picked.size >= MAX_SUMMARY || picked.any { similar(sentences[it].terms, sentences[index].terms) }) picked
                 else picked + index
-            }.sorted().map { sentences[it].text }
+            }.sorted().map { sentences[it].line.text }
         return CallInsights(summary, topics, followUps, details(lines.joinToString("\n") { it.text }))
     }
 
@@ -90,7 +110,7 @@ object CallInsightsReader {
     }
 
     private fun sentences(line: TranscriptLine): List<TranscriptLine> =
-        line.text.split(Regex("(?<=[.!?…])(?<!\\b(?:Rs|Mr|Mrs|Ms|Dr)\\.)\\s+(?=\\S)")).map(String::trim).filter(String::isNotEmpty)
+        line.text.split(sentenceBoundary).map(String::trim).filter(String::isNotEmpty)
             .let { parts ->
                 // Share the line's time out by length, so tapping a sentence lands near it.
                 val total = parts.sumOf { it.length }.coerceAtLeast(1)
@@ -103,31 +123,30 @@ object CallInsightsReader {
             }
 
     private fun words(text: String): List<Pair<String, String>> =
-        text.split(Regex("[^\\p{L}\\p{N}'’-]+")).map { it.trim('\'', '’', '-') }
+        text.split(wordBoundary).map { it.trim('\'', '’', '-') }
             .map { Transcript.plain(it.replace('’', '\'')) to it }
             .filter { (plain, _) -> plain.length >= 3 && plain !in filler && plain.any(Char::isLetter) }
 
-    private fun score(text: String, counts: Map<String, Int>): Double {
-        val own = words(text).map { it.first }.distinct()
+    private fun score(info: SentenceInfo, counts: Map<String, Int>): Double {
+        val own = info.terms
         if (own.isEmpty()) return 0.0
         val weight = own.sumOf { Math.log(1.0 + (counts[it] ?: 0)) }
         // Prefer full sentences, but don't let the longest one win just for its length.
         val base = weight / Math.sqrt(own.size.toDouble() + 2)
-        val plain = Transcript.plain(text)
-        return base + (if (moment.containsMatchIn(plain)) 0.4 else 0.0) + (if (money.containsMatchIn(text)) 0.4 else 0.0)
+        return base + (if (moment.containsMatchIn(info.plain)) 0.4 else 0.0) +
+            (if (money.containsMatchIn(info.line.text)) 0.4 else 0.0)
     }
 
-    private fun followUpScore(text: String): Int {
-        val plain = Transcript.plain(text).replace('’', '\'')
+    private fun followUpScore(plainText: String): Int {
+        val plain = plainText.replace('’', '\'')
         if (!promise.containsMatchIn(plain) || !action.containsMatchIn(plain)) return 0
         return 2 + (if (moment.containsMatchIn(plain)) 1 else 0)
     }
 
-    private fun similar(a: String, b: String): Boolean {
-        val x = words(a).map { it.first }.toSet()
-        val y = words(b).map { it.first }.toSet()
+    private fun similar(x: Set<String>, y: Set<String>): Boolean {
         if (x.isEmpty() || y.isEmpty()) return false
-        return x.intersect(y).size.toDouble() / minOf(x.size, y.size) > 0.7
+        val (small, large) = if (x.size <= y.size) x to y else y to x
+        return small.count { it in large }.toDouble() / small.size > 0.7
     }
 
     private fun details(text: String): List<String> {
