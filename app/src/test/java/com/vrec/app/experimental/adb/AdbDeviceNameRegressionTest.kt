@@ -18,7 +18,7 @@ class AdbDeviceNameRegressionTest {
     @Test fun allAdbDependenciesPinFixedLibrary() {
         val root = root()
         val app = root.resolve("app/build.gradle.kts").readText()
-        assertTrue(app.contains("dev.n2k02:adb-core:0.1.12"))
+        assertTrue(app.contains("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c"))
         assertFalse(app.contains("dev.n2k02:adb-core:0.1.4"))
         
         // Resolving the class ensures the unit-test runtime includes the shared transport.

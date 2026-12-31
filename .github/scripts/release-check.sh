@@ -49,6 +49,7 @@ if [ ! -f "$APK" ]; then
   APK="$WORK/check.apk"
 fi
 python3 scripts/verify-rust-ogg-apk.py "$APK" --emulator
+python3 scripts/verify-adb-native-apk.py "$APK" arm64-v8a armeabi-v7a x86_64
 # Public stable APKs contain phone ABIs only. Build the exact trusted PR
 # base source with its existing emulatorAbi switch instead, and measure the
 # same minified variant on the same emulator. This is not an installation of

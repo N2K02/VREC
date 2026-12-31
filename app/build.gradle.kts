@@ -42,6 +42,9 @@ android {
     // Compressed in the APK, so an update downloads about half as much.
     packaging { jniLibs { useLegacyPackaging = true } }
 
+    // The library ships stripped, verified JNI bytes; do not re-strip them.
+    packaging.jniLibs.keepDebugSymbols += "**/libadb_frame_scan.so"
+
     buildFeatures {
         buildConfig = true
         compose = true
@@ -116,7 +119,7 @@ dependencies {
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
         implementation("dev.n2k02:updater:0.1.54")
-    implementation("dev.n2k02:adb-core:0.1.12")
+    implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
 }
 
 
@@ -175,7 +178,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.12")
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.54", "adb-core" to "0.1.0-exp-9caa17b8470c")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -255,4 +258,24 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
     dependsOn(verifyComposeMaterial3RuntimeAbi)
+}
+
+
+// Exact immutable experimental AAR: reject a substituted package before app builds.
+// The library publication checked the same tested artifact and real minified JNI.
+val verifyAdbCoreArtifact = tasks.register("verifyAdbCoreArtifact") {
+    group = "verification"
+    val library = configurations.detachedConfiguration(
+        dependencies.create("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c@aar"))
+    library.isTransitive = false
+    inputs.files(library)
+    doLast {
+        val digest = MessageDigest.getInstance("SHA-256").digest(library.singleFile.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        check(digest == "278275a8e5525a84398c7fbde8a5e169d9b14776c8625bd67725bb6d37c137c1") { "Shared adb-core package checksum mismatch: $digest" }
+        println("Verified pinned adb-core AAR sha256=$digest")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyAdbCoreArtifact)
 }
