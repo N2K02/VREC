@@ -6,6 +6,7 @@ import zipfile
 
 ABI = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 LIBRARY = "libvrec_ogg_integrity.so"
+CORE_LIBRARY = "libn2k02_network_jni.so"
 
 
 def verify_elf(data, abi):
@@ -35,6 +36,17 @@ def verify_elf(data, abi):
     assert found, f"{abi}: missing loadable segment"
 
 
+def verify_archive(apk, expected, library):
+    entries = [i for i in apk.infolist() if i.filename.startswith("lib/") and i.filename.endswith("/" + library)]
+    assert len(entries) == len(expected), f"{library}: missing or duplicate libraries"
+    assert {i.filename for i in entries} == {f"lib/{abi}/{library}" for abi in expected}, f"{library}: unexpected ABI set"
+    for i in entries:
+        abi = i.filename.split("/")[1]
+        verify_elf(apk.read(i), abi)
+        print(f"{abi}: {library} ELF 16 KiB alignment verified; native bytes={i.file_size}, compressed={i.compress_size}")
+    return sum(i.compress_size for i in entries)
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("apk", type=pathlib.Path)
@@ -42,14 +54,9 @@ def main():
     args = p.parse_args()
     expected = {"arm64-v8a", "armeabi-v7a"} | ({"x86_64"} if args.emulator else set())
     with zipfile.ZipFile(args.apk) as apk:
-        entries = [i for i in apk.infolist() if i.filename.startswith("lib/") and i.filename.endswith("/" + LIBRARY)]
-        assert len(entries) == len(expected), "missing or duplicate Rust libraries"
-        assert {i.filename.split("/")[1] for i in entries} == expected, "unexpected ABI set"
-        for i in entries:
-            abi = i.filename.split("/")[1]
-            verify_elf(apk.read(i), abi)
-            print(f"{abi}: Rust native ELF 16 KiB alignment verified; native bytes={i.file_size}, compressed={i.compress_size}")
-        print(f"APK bytes={args.apk.stat().st_size}, Rust library compressed bytes={sum(i.compress_size for i in entries)}")
+        ogg = verify_archive(apk, expected, LIBRARY)
+        core = verify_archive(apk, expected, CORE_LIBRARY)
+        print(f"APK bytes={args.apk.stat().st_size}, Rust library compressed bytes={ogg}, NetworkCore compressed bytes={core}")
 
 
 if __name__ == "__main__":

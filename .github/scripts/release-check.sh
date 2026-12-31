@@ -129,6 +129,16 @@ helper_runs() { [ -n "$(helper_pid)" ]; }
 helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
 
+# Open the real shared updater UI in the minified release without changing
+# update channels, authorizing a transfer, or installing any update.
+ui tap "Settings" 20 || fail "No Settings for shared updater smoke"
+ui tap "About & updates" 20 || fail "No shared updater page"
+ui wait "Experimental updates" 20 || fail "Shared updater page did not render"
+alive "Shared updater page open"
+shot updater-page
+ui tap "Home" 20 || fail "No Home after shared updater check"
+echo "::notice title=Shared updater::Minified app updater page rendered"
+
 # --- A call that was already running when VREC's process was replaced ----------
 adb emu gsm call 59991111; sleep 4
 adb emu gsm accept 59991111 || true; sleep 1

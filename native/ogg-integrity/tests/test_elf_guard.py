@@ -1,5 +1,7 @@
 """Synthetic program-header tests for the APK packaging/16 KiB CI guard."""
 import importlib.util
+import io
+import zipfile
 import pathlib
 import struct
 import unittest
@@ -29,6 +31,20 @@ class ElfGuardTest(unittest.TestCase):
     def test_accept_aligned_existing_abis(self):
         for abi in guard.ABI:
             guard.verify_elf(fixture(abi), abi)
+
+    def test_core_abi_coverage_fails_closed(self):
+        expected = {"arm64-v8a", "armeabi-v7a"}
+        for abis in (expected, expected - {"arm64-v8a"}, expected | {"x86_64"}):
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w") as apk:
+                for abi in abis:
+                    apk.writestr(f"lib/{abi}/{guard.CORE_LIBRARY}", fixture(abi))
+            with zipfile.ZipFile(buf) as apk:
+                if abis == expected:
+                    self.assertGreater(guard.verify_archive(apk, expected, guard.CORE_LIBRARY), 0)
+                else:
+                    with self.assertRaises(AssertionError):
+                        guard.verify_archive(apk, expected, guard.CORE_LIBRARY)
 
     def test_reject_mismatched_or_unaligned_native_file(self):
         for abi in guard.ABI:
