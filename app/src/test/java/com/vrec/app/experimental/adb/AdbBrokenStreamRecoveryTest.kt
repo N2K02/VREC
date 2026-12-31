@@ -34,11 +34,46 @@ class AdbBrokenStreamRecoveryTest {
         assertTrue(src.contains("val isConnected: Boolean"))
     }
 
+    @Test fun largeRecordingsUseAuthenticatedSocketNotBoundedShellText() {
+        val daemon = listOf(
+            File("app/src/main/java/com/vrec/app/experimental/daemon/ExperimentalCaptureDaemon.kt"),
+            File("../app/src/main/java/com/vrec/app/experimental/daemon/ExperimentalCaptureDaemon.kt"),
+        ).first { it.isFile }.readText()
+        val transfer = daemon.substringAfter("open(context, 'f', nameBytes(name)).use { sock ->")
+            .substringBefore("val integrityStart =")
+        assertTrue(daemon.contains("MessageDigest.isEqual(signature, mac(key, \"vrec-daemon\", nonceA, nonceB))"))
+        assertTrue(transfer.contains("AudioStream(sock, verified = true)"))
+        assertTrue(transfer.contains("stream.readPacket()"))
+        assertTrue(transfer.contains("muxer.write(packet.data, packet.pts)"))
+        assertTrue(transfer.contains("output.fd.sync()"))
+        assertFalse(transfer.contains("AdbTransport.exec("))
+        assertFalse(transfer.contains("runShell("))
+        assertTrue(daemon.contains("NativeOggVerifier.requireComplete(temp, packets)"))
+    }
+
+    @Test fun quitRetiresHostCoreBeforeInterruptingItsShell() {
+        val adapter = listOf(
+            File("app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt"),
+            File("../app/src/main/java/com/vrec/app/experimental/adb/SharedAdbHostAdapter.kt"),
+        ).first { it.isFile }.readText()
+        val shutdown = adapter.substringAfter("suspend fun shutdown()").substringBefore("fun create(")
+        val detach = shutdown.indexOf("active.value = null")
+        val uninstall = shutdown.indexOf("AdbCoreRegistry.uninstall(it)")
+        val quit = shutdown.indexOf("it.quit()")
+        assertTrue(detach >= 0 && detach < uninstall && uninstall < quit)
+        assertTrue(transportSource().contains("SharedAdbHostAdapter.current()?.disconnectIdle()"))
+        assertFalse(transportSource().contains(".quit()"))
+    }
+
     @Test fun verifiedSharedLibraryUpgradeKeepsAdbRecoveryBuildable() {
         val build = listOf(File("app/build.gradle.kts"), File("../app/build.gradle.kts"))
             .first { it.isFile }.readText()
         assertTrue(build.contains("dev.n2k02:theme:0.1.21"))
         assertTrue(build.contains("dev.n2k02:updater:0.1.52"))
-        assertTrue(build.contains("dev.n2k02:adb-core:0.1.11"))
+        assertTrue(build.contains("dev.n2k02:adb-core:0.1.12"))
+        assertTrue(build.contains("\"adb-core\" to \"0.1.12\""))
+        assertTrue(build.contains("""listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")"""))
+        assertTrue(build.contains("sharedPins.forEach"))
+        assertTrue(build.contains("check(versions == listOf(pin))"))
     }
 }
