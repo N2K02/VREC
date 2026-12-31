@@ -1,0 +1,44 @@
+"""Synthetic program-header tests for the APK packaging/16 KiB CI guard."""
+import importlib.util
+import pathlib
+import struct
+import unittest
+
+root = pathlib.Path(__file__).resolve().parents[3]
+spec = importlib.util.spec_from_file_location("elf_guard", root / "scripts/verify-rust-ogg-apk.py")
+guard = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(guard)
+
+
+def fixture(abi, alignment=16384, offset=0, vaddr=0, type_=1):
+    c, machine = guard.ABI[abi]
+    data = bytearray(b"\x7fELF" + bytes([c, 1]) + bytes(122))
+    struct.pack_into("<H", data, 18, machine)
+    if c == 2:
+        struct.pack_into("<Q", data, 32, 64)
+        struct.pack_into("<HH", data, 54, 56, 1)
+        struct.pack_into("<IIQQQQQQ", data, 64, type_, 0, offset, vaddr, 0, 0, 0, alignment)
+    else:
+        struct.pack_into("<I", data, 28, 52)
+        struct.pack_into("<HH", data, 42, 32, 1)
+        struct.pack_into("<IIIIIIII", data, 52, type_, offset, vaddr, 0, 0, 0, 0, alignment)
+    return data
+
+
+class ElfGuardTest(unittest.TestCase):
+    def test_accept_aligned_existing_abis(self):
+        for abi in guard.ABI:
+            guard.verify_elf(fixture(abi), abi)
+
+    def test_reject_mismatched_or_unaligned_native_file(self):
+        for abi in guard.ABI:
+            for data in (fixture(abi, alignment=4096), fixture(abi, offset=1),
+                         fixture(abi, type_=4), fixture(abi)[:62]):
+                with self.assertRaises((AssertionError, struct.error)):
+                    guard.verify_elf(data, abi)
+        with self.assertRaises(AssertionError):
+            guard.verify_elf(fixture("x86_64"), "arm64-v8a")
+
+
+if __name__ == "__main__":
+    unittest.main()

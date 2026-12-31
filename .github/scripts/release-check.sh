@@ -11,6 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="${RUNNER_TEMP:-/tmp}/vrec-check"; mkdir -p "$WORK"
 reliability() { python3 "$HERE/reliability_smoke.py" "$@"; }
 reliability self-test
+python3 "$HERE/startup_compare.py" --self-test
 python3 "$HERE/ui.py" self-test
 ui() { python3 "$HERE/ui.py" "$@"; }
 shot() { mkdir -p "$WORK/shots"; adb exec-out screencap -p > "$WORK/shots/$1.png" || true; }
@@ -47,13 +48,53 @@ if [ ! -f "$APK" ]; then
   "$BT/apksigner" sign --ks "$WORK/check.jks" --ks-pass pass:checkcheck --out "$WORK/check.apk" app/build/outputs/apk/release/app-release-unsigned.apk
   APK="$WORK/check.apk"
 fi
+python3 scripts/verify-rust-ogg-apk.py "$APK" --emulator
+# Public stable APKs contain phone ABIs only. Build the exact trusted PR
+# base source with its existing emulatorAbi switch instead, and measure the
+# same minified variant on the same emulator. This is not an installation of
+# the published phone APK. No permissions granted and no helper started yet.
+rm -f "$WORK/baseline.apk"
+if [ -n "${VREC_BASELINE_REF:-}" ]; then
+  [[ "$VREC_BASELINE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid baseline commit"
+  git fetch --no-tags origin "$VREC_BASELINE_REF"
+  git worktree add --detach "$WORK/baseline-source" "$VREC_BASELINE_REF"
+  (
+    cd "$WORK/baseline-source"
+    chmod +x gradlew
+    ./gradlew --no-daemon assembleRelease -PemulatorAbi=true
+    test -s app/build/outputs/apk/release/app-release.apk
+    cp app/build/outputs/apk/release/app-release.apk "$WORK/baseline.apk"
+  )
+  git worktree remove --force "$WORK/baseline-source"
+  echo "Built exact stable source $VREC_BASELINE_REF for the emulator (not public ARM APK)."
+fi
 root
 adb logcat -G 16M
+cold_runs() {
+  local prefix="$1"
+  for index in 1 2 3; do
+    adb shell am force-stop "$PKG"
+    adb logcat -c; adb logcat -b crash -c
+    reliability start "$PKG" "$WORK/shots" "$prefix-$index"
+    alive "$prefix launch $index"
+  done
+}
+if [ -s "$WORK/baseline.apk" ]; then
+  adb install -r "$WORK/baseline.apk"
+  cold_runs baseline-cold
+  adb uninstall "$PKG"
+fi
 adb install -r "$APK"
 adb logcat -c; adb logcat -b crash -c
 
 # --- Start ---------------------------------------------------------------
-reliability start "$PKG" "$WORK/shots" cold-start; alive "First start without permissions"
+cold_runs candidate-cold
+# Keep the established cold-start artifact name for tooling consuming it.
+cp "$WORK/shots/candidate-cold-3.json" "$WORK/shots/cold-start.json"
+if [ -s "$WORK/baseline.apk" ]; then
+  python3 "$HERE/startup_compare.py" "$WORK/shots"
+fi
+alive "First start without permissions"
 for p in READ_PHONE_STATE READ_CALL_LOG READ_CONTACTS RECORD_AUDIO POST_NOTIFICATIONS; do
   adb shell pm grant "$PKG" "android.permission.$p"
 done
@@ -120,6 +161,8 @@ for _ in $(seq 40); do
   sleep 1
 done
 [ -n "${SAVED:-}" ] || fail "The recording was not saved"
+logged "Ogg integrity verified: Rust" 10 || fail "The minified app did not verify the complete recovered recording through Rust"
+adb logcat -d -s VREC | grep -F "Ogg integrity verified: Rust" | tail -1
 SIZE=$(adb shell stat -c %s "$SAVED" | tr -d '\r')
 [ "$SIZE" -gt 0 ] || fail "The saved call recording is empty"
 echo "::notice title=Manual start::A call found again after a restart was recorded: $(basename "$SAVED"), $SIZE bytes"

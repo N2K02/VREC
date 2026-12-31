@@ -20,3 +20,8 @@
 
 # Shizuku loads this class and invokes its no-argument constructor in the shell process.
 -keep class com.vrec.app.shizuku.ShizukuShellService { public <init>(); *; }
+
+# JNI resolves the native recording verifier by this exact name in minified APKs.
+-keep class com.vrec.app.recording.NativeOggVerifier {
+    native <methods>;
+}

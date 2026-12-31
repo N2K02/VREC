@@ -22,6 +22,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Provision pinned Rust and Android NDK
+        run: bash scripts/setup-rust-ogg-ci.sh
       - name: Verify shell-side answered-call state machine
         run: |
           mkdir -p "$RUNNER_TEMP/vrec-shell-regression"
@@ -55,6 +57,8 @@ jobs:
             shellserver/src/com/vrec/app/shell/RecordingTransfer.java \
             shellserver/tests/RecordingTransferTest.java
           java -cp "$RUNNER_TEMP/vrec-shell-regression" com.vrec.app.shell.RecordingTransferTest
+      - name: Test Rust Ogg integrity, Java parity and synthetic benchmark
+        run: bash scripts/test-rust-ogg-host.sh
       - name: Compile and test without publishing
         run: |
           if [ -f ./gradlew ]; then
@@ -64,6 +68,7 @@ jobs:
             gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
           fi
           test -s app/build/outputs/apk/debug/app-debug.apk
+          python3 scripts/verify-rust-ogg-apk.py app/build/outputs/apk/debug/app-debug.apk
       - name: Print Android lint errors on failure
         if: failure()
         run: |
@@ -76,6 +81,7 @@ jobs:
     timeout-minutes: 75
     env:
       N2K02_PACKAGES_TOKEN: ${{ secrets.N2K02_PACKAGES_TOKEN || github.token }}
+      VREC_BASELINE_REF: ${{ github.event.pull_request.base.sha }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -84,6 +90,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Provision pinned Rust and Android NDK
+        run: bash scripts/setup-rust-ogg-ci.sh
       - name: Enable hardware acceleration
         run: |
           sudo chmod 666 /dev/kvm

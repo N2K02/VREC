@@ -51,6 +51,8 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - name: Provision pinned Rust and Android NDK
+        run: bash scripts/setup-rust-ogg-ci.sh
 
       - name: Test public version resolution
         run: bash .github/scripts/test-public-version.sh
@@ -189,6 +191,7 @@ jobs:
           # crashes caused by release shrinking.
           ./gradlew --no-daemon testDebugUnitTest assembleRelease -PappVersion="$VERSION" -PappVersionCode="$VERSION_CODE" -PappVersionSuffix="$VERSION_SUFFIX"
           python3 scripts/verify-shizuku-service.py app/build/outputs/apk/release/app-release.apk
+          python3 scripts/verify-rust-ogg-apk.py app/build/outputs/apk/release/app-release.apk
           cp "app/build/outputs/apk/release/app-release.apk" "${APK_NAME:-$APP-$VERSION}.apk"
 
       - name: Publish APK release

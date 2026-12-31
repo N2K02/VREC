@@ -15,6 +15,10 @@ val appVersionCode = appVersion.split(".").let { (major, minor) ->
     major.toInt() * 10 + minor.toInt()
 }
 
+// One ABI list for Android packaging and the generated Rust library.
+val packagedAbis = listOf("arm64-v8a", "armeabi-v7a") +
+    if (providers.gradleProperty("emulatorAbi").isPresent) listOf("x86_64") else emptyList()
+
 android {
     namespace = "com.vrec.app"
     compileSdk { version = release(37) { minorApiLevel = 2 } }
@@ -32,8 +36,7 @@ android {
     defaultConfig {
         ndk {
             // The speech library is large, so ship it for real phones only. Emulator checks add theirs.
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-            if (providers.gradleProperty("emulatorAbi").isPresent) abiFilters += "x86_64"
+            abiFilters += packagedAbis
         }
     }
     // Compressed in the APK, so an update downloads about half as much.
@@ -133,6 +136,37 @@ val bundleVrecShellDaemon = tasks.register<Copy>("bundleVrecShellDaemon") {
     from(daemonJar)
     into(layout.projectDirectory.dir("src/main/assets"))
 }
+// The bounded Rust Ogg verifier is compiled for the exact same ABIs as the
+// existing APK. It is a tiny independent cdylib; no Rust runtime dependency,
+// external package repository, or change to the Android codec path.
+val rustCrate = rootProject.file("native/ogg-integrity")
+val rustAbis = packagedAbis
+val rustOutput = layout.buildDirectory.dir("generated/vrecRustJni/" + rustAbis.joinToString("-"))
+val rustTargets = layout.buildDirectory.dir("intermediates/rust-ogg-target")
+val androidSdk = androidComponents.sdkComponents.sdkDirectory
+// AGP's source-set DSL accepts a concrete directory; the Provider stays
+// on the producing Exec task, with explicit native merge dependencies.
+android.sourceSets.getByName("main").jniLibs.srcDir(rustOutput.get().asFile)
+val buildRustOggIntegrity = tasks.register<Exec>("buildRustOggIntegrity") {
+    workingDir = rootProject.projectDir
+    inputs.files(fileTree(rustCrate) { exclude("target/**", "**/__pycache__/**") })
+    inputs.file(rootProject.file("scripts/build-rust-ogg.sh"))
+    inputs.property("abis", rustAbis)
+    inputs.property("androidSdkPath", androidSdk.map { it.asFile.absolutePath })
+    outputs.dir(rustOutput)
+    // Set a valid executable before task input validation, while resolving
+    // the Android SDK provider only for an actual native build.
+    commandLine("bash", "scripts/build-rust-ogg.sh")
+    doFirst {
+        commandLine(listOf("bash", "scripts/build-rust-ogg.sh", androidSdk.get().asFile.absolutePath,
+            rustOutput.get().asFile.absolutePath, rustTargets.get().asFile.absolutePath) + rustAbis)
+    }
+}
+// Explicitly order the native packaging task as well as preBuild.
+tasks.matching { it.name.matches(Regex("merge.*(JniLibFolders|NativeLibs)")) }.configureEach {
+    dependsOn(buildRustOggIntegrity)
+}
+
 // Both classpaths must package the Material 3 ABI used by n2k02theme/updater.
 // Compilation alone is not enough: a mismatched runtime can cause NoSuchMethodError
 // only when the recording overflow's ModalBottomSheet is first shown.
@@ -183,6 +217,7 @@ val verifySpeechLibrary = tasks.register("verifySpeechLibrary") {
 }
 
 tasks.named("preBuild") {
+    dependsOn(buildRustOggIntegrity)
     dependsOn(bundleVrecShellDaemon)
     dependsOn(verifySpeechLibrary)
     dependsOn(verifyComposeMaterial3RuntimeAbi)

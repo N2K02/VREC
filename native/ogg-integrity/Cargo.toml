@@ -1,0 +1,13 @@
+[package]
+name = "vrec_ogg_integrity"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[profile.release]
+panic = "abort"
+lto = "thin"
+strip = "symbols"

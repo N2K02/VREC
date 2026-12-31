@@ -768,7 +768,17 @@ object ExperimentalCaptureDaemon {
                     require(packets > 0 && temp.length() > 100L) {
                         "Recorder returned no useful Opus packets"
                     }
+                    // A readable first sample is not proof that the last page was
+                    // written. Validate every Ogg page and the complete packet
+                    // count before metadata, publication or shell deletion.
+                    val integrityStart = SystemClock.elapsedRealtime()
+                    val integrityCpu = SystemClock.currentThreadTimeMillis()
+                    val integrityBackend = com.vrec.app.recording.NativeOggVerifier.requireComplete(temp, packets)
+                    val integrityWallMs = SystemClock.elapsedRealtime() - integrityStart
+                    val integrityCpuMs = SystemClock.currentThreadTimeMillis() - integrityCpu
                     check(hasReadableOpus(temp)) { "Muxed recording has no readable Opus sample" }
+                    com.vrec.app.Log.i("Ogg integrity verified: " + integrityBackend +
+                        " wallMs=" + integrityWallMs + " cpuMs=" + integrityCpuMs)
                     val durationMs = packets * 20L
                     val voip = direction == CallDirection.VOIP
                     val health = recordingHealth(context, name)
