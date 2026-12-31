@@ -9,6 +9,8 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 
+import ui as vrec_ui
+
 
 def adb(*args, binary=False):
     result = subprocess.run(["adb", *args], check=True, stdout=subprocess.PIPE, timeout=45)
@@ -58,11 +60,10 @@ def fits(rect, width, height):
 
 
 def app_nodes(pkg):
-    path = "/sdcard/reliability-ui.xml"
-    adb("shell", "rm", "-f", path)
-    adb("shell", "uiautomator", "dump", path)
-    return [n for n in ET.fromstring(adb("exec-out", "cat", path)).iter("node")
-            if n.get("package") == pkg]
+    # Use the same fresh, ANR-aware UI dump as the actual tap/wait path.
+    # In CI a separate raw dump found zero owned nodes even while ui.py
+    # simultaneously located Record manually. Do not use two UI collectors.
+    return [n for n in vrec_ui.nodes() if n.get("package") == pkg]
 
 
 def matching(nodes, label):
@@ -104,10 +105,10 @@ def capture(pkg, out, name, labels=()):
     # app screen is visible; never accept a stale or another app's screen.
     p = pathlib.Path(out)
     p.mkdir(parents=True, exist_ok=True)
-    end = time.monotonic() + 30
+    end = time.monotonic() + 45
     last = None
+    png = b""
     while True:
-        png = adb("exec-out", "screencap", "-p", binary=True)
         try:
             nodes = app_nodes(pkg)
             # Re-capture after the UI dump, so we don't pair the tree with an old frame.
@@ -117,6 +118,8 @@ def capture(pkg, out, name, labels=()):
         except (ET.ParseError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
             last = exc
             if time.monotonic() >= end:
+                if not png:
+                    png = adb("exec-out", "screencap", "-p", binary=True)
                 (p / (name + "-failure.png")).write_bytes(png)
                 raise RuntimeError(f"{name}: {last}") from last
             time.sleep(1)
@@ -133,10 +136,19 @@ def lingering(pkg, activities, services):
     return active
 
 
+def helper_pids(processes):
+    """The authenticated external recorder is not an app-owned ServiceRecord."""
+    return [line.split()[1] for line in processes.splitlines()
+            if re.match(r"^shell\s+\d+\s+", line) and "com.vrec.app.shell.Main" in line]
+
+
 def quiet(pkg, out, name):
     def check():
-        return lingering(pkg, adb("shell", "dumpsys", "activity", "activities"),
-                         adb("shell", "dumpsys", "activity", "services", pkg))
+        active = lingering(pkg, adb("shell", "dumpsys", "activity", "activities"),
+                           adb("shell", "dumpsys", "activity", "services", pkg))
+        if helper_pids(adb("shell", "ps", "-A", "-o", "USER,PID,ARGS")):
+            active.append("shell recording helper")
+        return active
     begin = time.monotonic()
     deadline = begin + 40
     while True:
@@ -154,7 +166,7 @@ def quiet(pkg, out, name):
             raise RuntimeError("Restart after Quit: " + ", ".join(active))
         time.sleep(2)
     write(out, name, {**environment(), "quiet_after_seconds": elapsed, "observed_quiet_seconds": 15,
-                      "remaining_services": [], "cached_process_may_remain": True})
+                      "remaining_services": [], "shell_helper_running": False, "cached_process_may_remain": True})
 
 
 
@@ -197,6 +209,14 @@ def self_test():
             pass
         else:
             raise AssertionError("Unowned or missing UI anchor was accepted")
+    from unittest.mock import patch
+    foreign = ET.fromstring('<node package="dialer" text="Quit"/>')
+    own = ET.fromstring('<node package="com.vrec.app" text="Quit"/>')
+    with patch.object(vrec_ui, "nodes", return_value=[foreign, own]) as collect:
+        assert app_nodes("com.vrec.app") == [own]
+        collect.assert_called_once()
+    assert helper_pids("shell 42 app_process / com.vrec.app.shell.Main 28473\nroot 43 com.vrec.app.shell.Main") == ["42"]
+    assert helper_pids("shell 87 unrelated\nroot 43 com.vrec.app.shell.Main") == []
     print("Reliability parser checks passed")
 
 

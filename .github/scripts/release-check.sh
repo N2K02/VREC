@@ -82,7 +82,8 @@ EOF
 adb push "$WORK/start-helper.sh" /data/local/tmp/start-helper.sh >/dev/null
 adb shell "chown shell:shell /data/local/tmp/start-helper.sh; su 2000 sh /data/local/tmp/start-helper.sh"
 sleep 4
-helper_runs() { adb shell "ps -A -o USER,ARGS" | grep "com.vrec.app.shell.Main" | grep "^shell" >/dev/null; }
+helper_pid() { adb shell "ps -A -o USER,PID,ARGS" | awk '$1 == "shell" && /com[.]vrec[.]app[.]shell[.]Main/ {print $2}'; }
+helper_runs() { [ -n "$(helper_pid)" ]; }
 helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
 
@@ -101,10 +102,17 @@ reliability screen "$PKG" "$WORK/shots" call-found-again "Record manually" || fa
 ui tap "Record" 10 || fail "Record could not be tapped"
 logged "Authenticated shell confirmed manual recording segment" 25 || fail "The helper did not confirm a recording"
 sleep 12; alive "Recording"
-# Quit during an authenticated active recording must not tear down the helper.
+# Quit during an authenticated active recording must not tear down or restart the helper.
+ACTIVE_HELPER=$(helper_pid)
+ACTIVE_APP=$(adb shell pidof "$PKG" | tr -d '\r')
+[ -n "$ACTIVE_HELPER" ] && [ -n "$ACTIVE_APP" ] || fail "Active recording process missing"
 ui tap "Quit" 10 || fail "Quit not offered during recording"
 sleep 2; alive "Quit refused during recording"
-helper_runs || fail "Active recording helper stopped by Quit"
+[ "$(helper_pid)" = "$ACTIVE_HELPER" ] || fail "Active recording helper stopped or restarted by Quit"
+[ "$(adb shell pidof "$PKG" | tr -d '\r')" = "$ACTIVE_APP" ] || fail "App restarted after active Quit"
+ui wait "Quit" 10 || fail "Active Quit closed the app"
+adb shell dumpsys telephony.registry | grep "mCallState=2" >/dev/null || fail "Active Quit ended the call"
+echo "::notice title=Active recording Quit::The active call and original recorder stayed running"
 adb emu gsm cancel 59991111
 for _ in $(seq 40); do
   SAVED=$(adb shell "ls $REC/*.ogg $REC/*.m4a 2>/dev/null" | tr -d '\r' | sed -n 1p || true)
@@ -113,6 +121,7 @@ for _ in $(seq 40); do
 done
 [ -n "${SAVED:-}" ] || fail "The recording was not saved"
 SIZE=$(adb shell stat -c %s "$SAVED" | tr -d '\r')
+[ "$SIZE" -gt 0 ] || fail "The saved call recording is empty"
 echo "::notice title=Manual start::A call found again after a restart was recorded: $(basename "$SAVED"), $SIZE bytes"
 adb shell "cat '$SAVED.json'" | grep '"direction":"INCOMING"' >/dev/null || fail "The recovered call has the wrong direction"
 alive "After the call"

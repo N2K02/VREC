@@ -53,6 +53,9 @@ def find(words):
 def matching(found, words):
     owned = [n for n in found if n.get("package") == "com.vrec.app"]
     exact = [n for n in owned if words in (n.get("text"), n.get("content-desc"))]
+    # Never let a description such as "Quitting" substitute for the actual Quit control.
+    if words == "Quit":
+        return [n for n in exact if n.get("enabled") != "false"]
     return exact or [n for n in owned if words.lower() in label(n).lower()]
 
 
@@ -82,6 +85,8 @@ def self_test():
     right = ET.fromstring('<node package="com.vrec.app" text="Quit"/>')
     assert matching([wrong], "Quit") == []
     assert matching([wrong, right], "Quit") == [right]
+    assert matching([ET.fromstring('<node package="com.vrec.app" text="Quitting"/>')], "Quit") == []
+    assert matching([ET.fromstring('<node package="com.vrec.app" text="Quit" enabled="false"/>')], "Quit") == []
     assert matching([right], "qui") == [right]
     print("App-owned UI selection checks passed")
 
