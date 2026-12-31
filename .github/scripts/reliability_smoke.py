@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Release emulator evidence. No physical phone, no force-stop in Quit verification."""
+import argparse
+import json
+import pathlib
+import re
+import struct
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+
+
+def adb(*args, binary=False):
+    result = subprocess.run(["adb", *args], check=True, stdout=subprocess.PIPE, timeout=45)
+    return result.stdout if binary else result.stdout.decode(errors="replace")
+
+
+def write(out, name, data):
+    p = pathlib.Path(out)
+    p.mkdir(parents=True, exist_ok=True)
+    (p / (name + ".json")).write_text(json.dumps(data, indent=2) + "\n")
+
+
+def number(pattern, value):
+    found = re.search(pattern, value, re.M)
+    return int(found.group(1)) if found else None
+
+
+def environment():
+    return {"api": adb("shell", "getprop", "ro.build.version.sdk").strip(),
+            "fingerprint": adb("shell", "getprop", "ro.build.fingerprint").strip(),
+            "size": adb("shell", "wm", "size").strip(),
+            "density": adb("shell", "wm", "density").strip(),
+            "font_scale": adb("shell", "settings", "get", "system", "font_scale").strip()}
+
+
+def start(pkg, out, name):
+    result = adb("shell", "am", "start", "-W", "-n", pkg + "/.MainActivity")
+    print(result, flush=True)
+    if "Status: ok" not in result:
+        raise RuntimeError("Activity launch failed")
+    time.sleep(5)
+    mem = adb("shell", "dumpsys", "meminfo", pkg)
+    write(out, name, {**environment(), "launch_state": re.search(r"LaunchState: (\w+)", result).group(1)
+                      if "LaunchState:" in result else None,
+                      "total_ms": number(r"TotalTime:\s*(\d+)", result),
+                      "wait_ms": number(r"WaitTime:\s*(\d+)", result),
+                      "pss_kib_after_5s": number(r"TOTAL PSS:\s*(\d+)", mem),
+                      "note": "Emulator observation, not an energy benchmark"})
+
+
+def bounds(node):
+    return tuple(map(int, re.findall(r"-?\d+", node.get("bounds", ""))))
+
+
+def fits(rect, width, height):
+    return len(rect) == 4 and 0 <= rect[0] < rect[2] <= width and 0 <= rect[1] < rect[3] <= height
+
+
+def app_nodes(pkg):
+    path = "/sdcard/reliability-ui.xml"
+    adb("shell", "rm", "-f", path)
+    adb("shell", "uiautomator", "dump", path)
+    return [n for n in ET.fromstring(adb("exec-out", "cat", path)).iter("node")
+            if n.get("package") == pkg]
+
+
+def matching(nodes, label):
+    return [n for n in nodes if label in (n.get("text"), n.get("content-desc"))]
+
+
+def tap(pkg, label):
+    end = time.monotonic() + 20
+    while time.monotonic() < end:
+        nodes = matching(app_nodes(pkg), label)
+        for n in nodes:
+            rect = bounds(n)
+            if len(rect) == 4 and rect[2] > rect[0] and rect[3] > rect[1]:
+                adb("shell", "input", "tap", str((rect[0]+rect[2])//2), str((rect[1]+rect[3])//2))
+                time.sleep(2)
+                return
+        time.sleep(1)
+    raise RuntimeError("Missing actual app control: " + label)
+
+
+def capture(pkg, out, name, labels=()):
+    nodes = app_nodes(pkg)
+    png = adb("exec-out", "screencap", "-p", binary=True)
+    if png[:8] != b"\x89PNG\r\n\x1a\n" or len(png) < 24:
+        raise RuntimeError("Invalid screenshot")
+    width, height = struct.unpack(">II", png[16:24])
+    if not nodes or not any(fits(bounds(n), width, height) for n in nodes):
+        raise RuntimeError("No visible app-owned UI in screenshot")
+    anchors = {}
+    for label in labels:
+        anchors[label] = sorted(set(bounds(n) for n in matching(nodes, label)
+                                    if fits(bounds(n), width, height)))
+        if not anchors[label]:
+            raise RuntimeError("Missing or clipped UI anchor: " + label)
+    p = pathlib.Path(out)
+    p.mkdir(parents=True, exist_ok=True)
+    (p / (name + ".png")).write_bytes(png)
+    write(out, name, {**environment(), "width": width, "height": height, "anchors": anchors})
+
+
+def lingering(pkg, activities, services):
+    resumed = [s for s in activities.splitlines() if re.search(r"(?:topResumedActivity|mResumedActivity|ResumedActivity)\s*[:=]", s)]
+    if not resumed:
+        return ["No resumed activity evidence"]
+    active = ["resumed app activity"] if any(pkg + "/" in s for s in resumed) else []
+    active += sorted(set(re.findall(r"ServiceRecord\{[^}\n]*?\s(" + re.escape(pkg) + r"/[^\s}]+)", services)))
+    return active
+
+
+def quiet(pkg, out, name):
+    def check():
+        return lingering(pkg, adb("shell", "dumpsys", "activity", "activities"),
+                         adb("shell", "dumpsys", "activity", "services", pkg))
+    begin = time.monotonic()
+    deadline = begin + 40
+    while True:
+        active = check()
+        if not active:
+            break
+        if time.monotonic() > deadline:
+            raise RuntimeError("Quit left running: " + ", ".join(active))
+        time.sleep(2)
+    elapsed = round(time.monotonic() - begin, 2)
+    until = time.monotonic() + 15
+    while time.monotonic() < until:
+        active = check()
+        if active:
+            raise RuntimeError("Restart after Quit: " + ", ".join(active))
+        time.sleep(2)
+    write(out, name, {**environment(), "quiet_after_seconds": elapsed, "observed_quiet_seconds": 15,
+                      "remaining_services": [], "cached_process_may_remain": True})
+
+
+
+def appearance(pkg, out, name, labels):
+    # The CI emulator is dedicated to this test. Restore its settings even on failure.
+    font = adb("shell", "settings", "get", "system", "font_scale").strip()
+    night = adb("shell", "settings", "get", "secure", "ui_night_mode").strip()
+    try:
+        adb("shell", "cmd", "uimode", "night", "yes")
+        adb("shell", "settings", "put", "system", "font_scale", "1.3")
+        time.sleep(4)
+        capture(pkg, out, name, labels)
+    finally:
+        if font == "null":
+            adb("shell", "settings", "delete", "system", "font_scale")
+        else:
+            adb("shell", "settings", "put", "system", "font_scale", font)
+        adb("shell", "cmd", "uimode", "night", {"0": "auto", "1": "no", "2": "yes", "3": "custom"}.get(night, "auto"))
+        time.sleep(3)
+
+
+def self_test():
+    assert fits((0, 0, 10, 10), 10, 10)
+    assert not fits((0, 0, 11, 10), 10, 10)
+    assert number(r"TOTAL PSS:\s*(\d+)", "TOTAL PSS: 123 TOTAL RSS: 9") == 123
+    assert number(r"TotalTime:\s*(\d+)", "Status: ok") is None
+    a = "topResumedActivity=ActivityRecord{abc u0 com.example/.MainActivity}"
+    assert lingering("com.example", a, "") == ["resumed app activity"]
+    assert lingering("com.example", a.replace("com.example", "other"), "") == []
+    assert lingering("com.example", a.replace("com.example", "other"),
+                     "* ServiceRecord{123 u0 com.example/.LinkService}") == ["com.example/.LinkService"]
+    assert lingering("com.example", "", "") == ["No resumed activity evidence"]
+    print("Reliability parser checks passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("action", choices=["start", "screen", "tap", "quiet", "appearance", "self-test"])
+    parser.add_argument("pkg", nargs="?")
+    parser.add_argument("out", nargs="?")
+    parser.add_argument("name", nargs="?")
+    parser.add_argument("labels", nargs="*")
+    args = parser.parse_args()
+    if args.action == "self-test":
+        self_test()
+    elif args.action == "tap":
+        tap(args.pkg, args.out)
+    elif args.action == "start":
+        start(args.pkg, args.out, args.name)
+    elif args.action == "appearance":
+        appearance(args.pkg, args.out, args.name, args.labels)
+    elif args.action == "screen":
+        capture(args.pkg, args.out, args.name, args.labels)
+    else:
+        quiet(args.pkg, args.out, args.name)

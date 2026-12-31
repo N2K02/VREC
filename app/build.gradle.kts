@@ -141,7 +141,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        listOf("debugCompileClasspath", "debugRuntimeClasspath").forEach { configurationName ->
+        listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val selectedVersions = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
                 .mapNotNull { it.moduleVersion }
@@ -210,4 +210,5 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
 // preBuild precedes both release and debug APK builds; check covers verification.
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifySharedUpdaterVersion)
+    dependsOn(verifyComposeMaterial3RuntimeAbi)
 }
