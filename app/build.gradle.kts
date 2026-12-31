@@ -120,10 +120,10 @@ dependencies {
  // Opt-in compile-only shared library evaluation; no production runtime cutover.
 dependencies {
     implementation("dev.n2k02:theme:0.1.21")
-        implementation("dev.n2k02:updater:0.1.0-exp-15094e780544")
+        implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     // Explicitly anchor the same updater runtime dependency on all app classpaths.
-    implementation("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
 }
 
 
@@ -182,7 +182,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-15094e780544", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-306c8ac99a78")
+        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -247,7 +247,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This one reviewed immutable updater is admitted only with the checksum gate below.
-            if (version == "0.1.0-exp-15094e780544") return@forEach
+            if (version == "0.1.0-exp-a75ac468a5bf") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -286,13 +286,13 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyAdbCoreArtifact)
 }
 
-// Independently read back the reviewed staged/signed/R8 tested publication (run 53038115974).
+// Independently read back the reviewed staged/signed/R8 tested publication (run 53045582120).
 val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
     group = "verification"
     description = "Require the reviewed immutable updater AAR and exact NetworkCore dependency edge"
     doLast {
-        val updaterVersion = "0.1.0-exp-15094e780544"
-        val networkCoreVersion = "0.1.0-exp-306c8ac99a78"
+        val updaterVersion = "0.1.0-exp-a75ac468a5bf"
+        val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
         val artifact = configurations.detachedConfiguration(
             dependencies.create("dev.n2k02:updater:$updaterVersion@aar")
         ).apply { isTransitive = false }.singleFile
@@ -327,11 +327,11 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
         val artifact = configurations.detachedConfiguration(
-            dependencies.create("dev.n2k02:networkcore:0.1.0-exp-306c8ac99a78@aar")
+            dependencies.create("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e@aar")
         ).apply { isTransitive = false }.singleFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(digest == "5602c689cbf88cfffab153274d7d4db8236122c77d8dc05c938eb7be9691d381") { "NetworkCore AAR checksum mismatch" }
+        check(digest == "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7") { "NetworkCore AAR checksum mismatch" }
         ZipFile(artifact).use { aar ->
             for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
                 check(aar.getEntry("jni/$abi/libn2k02_network_jni.so") != null) { "NetworkCore AAR missing $abi" }
