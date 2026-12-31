@@ -59,11 +59,48 @@ def matching(found, words):
     return exact or [n for n in owned if words.lower() in label(n).lower()]
 
 
+def sheet_action(found, target):
+    # A system dialog can consume Back while the sheet behind it remains open.
+    # Never send Back while any ANR dialog is visible, especially VRec's own.
+    anr = next((n.get("text") for n in found if "isn't responding" in (n.get("text") or "")), "")
+    if anr:
+        return "app-anr" if anr.lower().startswith("vrec") else "wait"
+    owned = [n for n in found if n.get("package") == "com.vrec.app"]
+    def exact(words):
+        return any(words in (n.get("text"), n.get("content-desc")) for n in owned)
+    if exact("Close sheet"):
+        return "back"
+    return "done" if exact(target) else "wait"
+
+
+def dismiss_sheet(target, seconds):
+    deadline = time.monotonic() + seconds
+    backs = 0
+    while True:
+        found = nodes()
+        action = sheet_action(found, target)
+        if action == "done":
+            return 0
+        if action == "app-anr":
+            print("VRec isn't responding while closing its details", file=sys.stderr)
+            return 1
+        if action == "back" and backs < 4:
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            backs += 1
+        if time.monotonic() >= deadline:
+            print(f"Sheet not dismissed to {target} after {backs} Back actions:\n" +
+                  "\n".join(filter(None, map(label, found))), file=sys.stderr)
+            return 1
+        time.sleep(2)
+
+
 def main():
     action, words = sys.argv[1], sys.argv[2] if len(sys.argv) > 2 else ""
     if action == "show":
         print("\n".join(filter(None, map(label, nodes()))))
         return 0
+    if action == "dismiss-sheet":
+        return dismiss_sheet(words, float(sys.argv[3] if len(sys.argv) > 3 else 45))
     deadline = time.time() + float(sys.argv[3] if len(sys.argv) > 3 else 20)
     while True:
         hits = find(words)
@@ -88,7 +125,34 @@ def self_test():
     assert matching([ET.fromstring('<node package="com.vrec.app" text="Quitting"/>')], "Quit") == []
     assert matching([ET.fromstring('<node package="com.vrec.app" text="Quit" enabled="false"/>')], "Quit") == []
     assert matching([right], "qui") == [right]
-    print("App-owned UI selection checks passed")
+    # Reproduce the observed CI failure: Pixel Launcher ANR obscures a sheet;
+    # the first usable Back may only collapse it, then the real library appears.
+    from unittest.mock import patch
+    launcher = ET.fromstring('<node package="android" text="Pixel Launcher isn\'t responding"/>')
+    app_anr = ET.fromstring('<node package="android" text="VRec isn\'t responding"/>')
+    scrim = ET.fromstring('<node package="com.vrec.app" content-desc="Close sheet"/>')
+    library = ET.fromstring('<node package="com.vrec.app" content-desc="More recording options"/>')
+    fake_library = ET.fromstring('<node package="com.example.other" content-desc="More recording options"/>')
+    assert sheet_action([launcher, scrim], "More recording options") == "wait"
+    assert sheet_action([app_anr, scrim], "More recording options") == "app-anr"
+    assert sheet_action([fake_library], "More recording options") == "wait"
+    assert sheet_action([scrim, library], "More recording options") == "back"
+    with patch(__name__ + ".nodes", side_effect=[[launcher, scrim], [scrim], [scrim], [library]]), \
+         patch(__name__ + ".adb") as event, patch(__name__ + ".time.sleep"):
+        assert dismiss_sheet("More recording options", 45) == 0
+        assert event.call_count == 2
+        assert all(call.args == ("shell", "input", "keyevent", "KEYCODE_BACK") for call in event.call_args_list)
+    with patch(__name__ + ".nodes", return_value=[library]), patch(__name__ + ".adb") as event:
+        assert dismiss_sheet("More recording options", 45) == 0
+        event.assert_not_called()
+    with patch(__name__ + ".nodes", return_value=[app_anr, scrim]), patch(__name__ + ".adb") as event, patch(__name__ + ".sys.stderr"):
+        assert dismiss_sheet("More recording options", 45) == 1
+        event.assert_not_called()
+    with patch(__name__ + ".nodes", return_value=[fake_library]), patch(__name__ + ".adb") as event, \
+         patch(__name__ + ".time.monotonic", side_effect=[0, 46]), patch(__name__ + ".sys.stderr"):
+        assert dismiss_sheet("More recording options", 45) == 1
+        event.assert_not_called()
+    print("App-owned UI selection and sheet dismissal checks passed")
 
 
 if __name__ == "__main__":

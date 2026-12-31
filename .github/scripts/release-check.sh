@@ -271,7 +271,7 @@ only_recording "$GONE" 50
 write_until_busy "$GONE" "11:00"
 STALE=$(left_of 20260101_100000)
 [ -z "$STALE" ] || problem "Transcripts of recordings that no longer exist are still there: $STALE"
-adb shell input keyevent KEYCODE_BACK
+ui dismiss-sheet "More recording options" 45 || fail "Recording details did not close before trash test"
 to_trash() { # from the list to Recently Deleted, with the only recording in it
   sleep 2; step "More recording options" "Delete all recordings" || fail "No library menu"
   step "Delete all recordings" "Move to trash" || fail "No delete action"
@@ -301,7 +301,7 @@ alive "After deleting"
 MIXED=20260101_120000_IN.ogg
 only_recording "$MIXED" 30
 write_until_busy "$MIXED" "12:00"
-adb shell input keyevent KEYCODE_BACK
+ui dismiss-sheet "More recording options" 45 || fail "Recording details did not close before language test"
 sleep 2; ui tap "Settings" 15 || fail "No Settings"
 sleep 3
 step "Transcripts" "Write down calls" || fail "No Transcripts page"
