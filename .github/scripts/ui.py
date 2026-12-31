@@ -13,6 +13,7 @@ def adb(*args):
 
 def nodes():
     for _ in range(4):
+        adb("shell", "rm", "-f", "/sdcard/ui.xml")
         adb("shell", "uiautomator dump /sdcard/ui.xml")
         text = adb("exec-out", "cat", "/sdcard/ui.xml")
         try:
@@ -46,8 +47,13 @@ def label(node):
 
 
 def find(words):
-    exact = [n for n in nodes() if words in (n.get("text"), n.get("content-desc"))]
-    return exact or [n for n in nodes() if words.lower() in label(n).lower()]
+    return matching(nodes(), words)
+
+
+def matching(found, words):
+    owned = [n for n in found if n.get("package") == "com.vrec.app"]
+    exact = [n for n in owned if words in (n.get("text"), n.get("content-desc"))]
+    return exact or [n for n in owned if words.lower() in label(n).lower()]
 
 
 def main():
@@ -71,4 +77,17 @@ def main():
         time.sleep(1)
 
 
-sys.exit(main())
+def self_test():
+    wrong = ET.fromstring('<node package="com.android.dialer" text="Quit"/>')
+    right = ET.fromstring('<node package="com.vrec.app" text="Quit"/>')
+    assert matching([wrong], "Quit") == []
+    assert matching([wrong, right], "Quit") == [right]
+    assert matching([right], "qui") == [right]
+    print("App-owned UI selection checks passed")
+
+
+if __name__ == "__main__":
+    if sys.argv[1] == "self-test":
+        self_test()
+    else:
+        sys.exit(main())

@@ -11,6 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="${RUNNER_TEMP:-/tmp}/vrec-check"; mkdir -p "$WORK"
 reliability() { python3 "$HERE/reliability_smoke.py" "$@"; }
 reliability self-test
+python3 "$HERE/ui.py" self-test
 ui() { python3 "$HERE/ui.py" "$@"; }
 shot() { mkdir -p "$WORK/shots"; adb exec-out screencap -p > "$WORK/shots/$1.png" || true; }
 
@@ -94,8 +95,9 @@ adb shell "kill -9 \$(pidof $PKG)"; sleep 2
 open_app; alive "Reopened in the middle of a call"
 logged "Recovered a SIM call that was already in progress" 20 || fail "The running call was not found again"
 helper_runs || fail "The helper is gone"
+open_app # keep the recovered call running, but bring VREC above the system call UI
 ui wait "Record manually" 40 || fail "Record is not offered during the running call"
-reliability screen "$PKG" "$WORK/shots" call-found-again "Record manually"
+reliability screen "$PKG" "$WORK/shots" call-found-again "Record manually" || fail "Could not capture VREC while the recovered call is active"
 ui tap "Record" 10 || fail "Record could not be tapped"
 logged "Authenticated shell confirmed manual recording segment" 25 || fail "The helper did not confirm a recording"
 sleep 12; alive "Recording"

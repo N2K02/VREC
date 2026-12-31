@@ -83,22 +83,43 @@ def tap(pkg, label):
     raise RuntimeError("Missing actual app control: " + label)
 
 
-def capture(pkg, out, name, labels=()):
-    nodes = app_nodes(pkg)
-    png = adb("exec-out", "screencap", "-p", binary=True)
+def screen_evidence(nodes, png, labels):
     if png[:8] != b"\x89PNG\r\n\x1a\n" or len(png) < 24:
         raise RuntimeError("Invalid screenshot")
     width, height = struct.unpack(">II", png[16:24])
     if not nodes or not any(fits(bounds(n), width, height) for n in nodes):
-        raise RuntimeError("No visible app-owned UI in screenshot")
+        raise RuntimeError(f"No visible app-owned UI in screenshot ({len(nodes)} owned nodes, {width}x{height})")
     anchors = {}
     for label in labels:
         anchors[label] = sorted(set(bounds(n) for n in matching(nodes, label)
                                     if fits(bounds(n), width, height)))
         if not anchors[label]:
             raise RuntimeError("Missing or clipped UI anchor: " + label)
+    return width, height, anchors
+
+
+def capture(pkg, out, name, labels=()):
+    # Telephony/launcher overlays and Compose layout can briefly replace the
+    # accessibility tree. Take a fresh dump and screen together until the real
+    # app screen is visible; never accept a stale or another app's screen.
     p = pathlib.Path(out)
     p.mkdir(parents=True, exist_ok=True)
+    end = time.monotonic() + 30
+    last = None
+    while True:
+        png = adb("exec-out", "screencap", "-p", binary=True)
+        try:
+            nodes = app_nodes(pkg)
+            # Re-capture after the UI dump, so we don't pair the tree with an old frame.
+            png = adb("exec-out", "screencap", "-p", binary=True)
+            width, height, anchors = screen_evidence(nodes, png, labels)
+            break
+        except (ET.ParseError, RuntimeError, subprocess.CalledProcessError, subprocess.TimeoutExpired) as exc:
+            last = exc
+            if time.monotonic() >= end:
+                (p / (name + "-failure.png")).write_bytes(png)
+                raise RuntimeError(f"{name}: {last}") from last
+            time.sleep(1)
     (p / (name + ".png")).write_bytes(png)
     write(out, name, {**environment(), "width": width, "height": height, "anchors": anchors})
 
@@ -166,6 +187,16 @@ def self_test():
     assert lingering("com.example", a.replace("com.example", "other"),
                      "* ServiceRecord{123 u0 com.example/.LinkService}") == ["com.example/.LinkService"]
     assert lingering("com.example", "", "") == ["No resumed activity evidence"]
+    png = b"\x89PNG\r\n\x1a\n" + bytes(8) + struct.pack(">II", 100, 200)
+    node = ET.fromstring('<node text="Quit" bounds="[10,20][80,100]"/>')
+    assert screen_evidence([node], png, ["Quit"])[2]["Quit"] == [(10, 20, 80, 100)]
+    for invalid_nodes, labels in [([], ["Quit"]), ([node], ["Record"])]:
+        try:
+            screen_evidence(invalid_nodes, png, labels)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError("Unowned or missing UI anchor was accepted")
     print("Reliability parser checks passed")
 
 
