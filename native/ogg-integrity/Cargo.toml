@@ -11,3 +11,6 @@ crate-type = ["cdylib", "rlib"]
 panic = "abort"
 lto = "thin"
 strip = "symbols"
+
+[dependencies]
+jni-sys = "=0.4.1"

@@ -294,3 +294,5 @@ mod tests {
         assert!(validate(Chunked(&f), 1).unwrap());
     }
 }
+
+mod insight_rank;

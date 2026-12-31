@@ -25,3 +25,8 @@
 -keep class com.vrec.app.recording.NativeOggVerifier {
     native <methods>;
 }
+
+# Exact primitive JNI batch used by the on-device extractive summary ranker.
+-keep class com.vrec.app.transcript.NativeInsightRanker {
+    native <methods>;
+}

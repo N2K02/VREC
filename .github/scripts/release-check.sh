@@ -227,6 +227,7 @@ finished 20260101_090000_IN.ogg || fail "The short transcript never finished"
 transcript 20260101_090000_IN.ogg > "$WORK/short.json"
 python3 "$HERE/transcript_check.py" "short call" "$WORK/short.json" 0.25 1 "$SAID1" || fail "The short transcript is wrong"
 ui wait "Key points" 15 || fail "The details do not show the transcript"
+logged "Call insights ranking backend: Rust" 15 || fail "Minified app did not run the native extractive ranking"
 reliability screen "$PKG" "$WORK/shots" details "Key points"
 alive "After a transcript"
 

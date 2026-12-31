@@ -34,4 +34,6 @@ for abi in "$@"; do
   mkdir -p "$OUTPUT/$abi"
   env "$linker_var=$BIN/$clang" rustup run "$TOOLCHAIN" cargo build --locked --offline --release --lib --target "$target"
   install -m 644 "$TARGET_DIR/$target/release/libvrec_ogg_integrity.so" "$OUTPUT/$abi/libvrec_ogg_integrity.so"
+  "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_recording_NativeOggVerifier_verifyFd$'
+  "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_transcript_NativeInsightRanker_rankNative$'
 done

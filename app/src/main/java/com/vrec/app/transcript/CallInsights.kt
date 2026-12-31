@@ -20,6 +20,7 @@ object CallInsightsReader {
     private const val MAX_SUMMARY = 3
     private const val MAX_FOLLOW_UPS = 5
     private const val MAX_DETAILS = 8
+    private val nativeLogged = java.util.concurrent.atomic.AtomicBoolean()
 
     private val filler = (
         "the a an and or but if so of to in on at for from with by as is are was were be been am do does did done have has had " +
@@ -91,14 +92,23 @@ object CallInsightsReader {
             .distinctBy { it.value.plain }
             .sortedWith(compareByDescending<IndexedValue<SentenceInfo>> { it.value.followUpScore }.thenBy { it.index })
             .take(MAX_FOLLOW_UPS).sortedBy { it.index }.map { it.value.line }
-        val summary = sentences.withIndex()
-            .filter { it.value.tokenCount >= 3 }
-            .map { (index, info) -> index to score(info, counts) }
-            .sortedByDescending { it.second }
-            .fold(emptyList<Int>()) { picked, (index, _) ->
-                if (picked.size >= MAX_SUMMARY || picked.any { similar(sentences[it].terms, sentences[index].terms) }) picked
-                else picked + index
-            }.sorted().map { sentences[it].line.text }
+        // Preserve JVM score arithmetic exactly; Rust only ranks bounded numeric rows.
+        val scores = DoubleArray(sentences.size) { index ->
+            sentences[index].takeIf { it.tokenCount >= 3 }?.let { score(it, counts) } ?: Double.NEGATIVE_INFINITY
+        }
+        val native = NativeInsightRanker.rank(sentences.map { it.terms }, scores)
+        val picked = if (native != null) {
+            if (native.isNotEmpty() && nativeLogged.compareAndSet(false, true)) {
+                runCatching { com.vrec.app.Log.i("Call insights ranking backend: Rust") }
+            }
+            native.toList()
+        } else sentences.indices.filter { scores[it].isFinite() }
+            .sortedByDescending { scores[it] }
+            .fold(emptyList<Int>()) { ranked, index ->
+                if (ranked.size >= MAX_SUMMARY || ranked.any { similar(sentences[it].terms, sentences[index].terms) }) ranked
+                else ranked + index
+            }.sorted()
+        val summary = picked.map { sentences[it].line.text }
         return CallInsights(summary, topics, followUps, details(lines.joinToString("\n") { it.text }))
     }
 

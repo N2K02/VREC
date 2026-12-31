@@ -47,3 +47,6 @@ support and the emulator build adds x86_64. PT_LOAD alignment is checked for
   PR-base source with the existing emulator-ABI switch, then candidate source.
   The public ARM-only APK is separately signed and checked; it is not
   represented as installed on the x86_64 emulator.
+
+## Bounded extractive call ranking
+The existing Rust library also ranks up to three already-scored sentence IDs. Android/JVM code keeps exact Unicode normalization, sentence boundaries and Java Math score arithmetic; only bounded sorted integer word IDs and numeric scores enter one JNI batch. Rust returns chronological indices into existing quoted text, never generates text. Longer/out-of-contract inputs or missing native symbol use the Kotlin equivalent. No transcript bytes, identifiers, recordings, or new network service are sent. The minimal JNI binding is pinned to jni-sys 0.4.1 with Cargo.lock; setup fetches reviewed locked dependencies, all actual native builds remain offline. Host CI checks real JNI synthetic parity, malformed and bound inputs; release emulator checks actual native use in the R8 transcript page. Existing Ogg validation and ABI filters remain unchanged.
