@@ -35,5 +35,13 @@ for abi in "$@"; do
   env "$linker_var=$BIN/$clang" rustup run "$TOOLCHAIN" cargo build --locked --offline --release --lib --target "$target"
   install -m 644 "$TARGET_DIR/$target/release/libvrec_ogg_integrity.so" "$OUTPUT/$abi/libvrec_ogg_integrity.so"
   "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_recording_NativeOggVerifier_verifyFd$'
-  "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_transcript_NativeInsightRanker_rankNative$'
+  "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_transcript_NativeInsightRanker_rankNative
+done
+
+  "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_transcript_NativePcmProcessing_resampleNative
+done
+
+  "$BIN/llvm-nm" -D "$OUTPUT/$abi/libvrec_ogg_integrity.so" | grep 'Java_com_vrec_app_transcript_NativePcmProcessing_peakNative
+done
+
 done

@@ -6,8 +6,6 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import java.io.File
 import java.io.IOException
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
 
 /** A recording as 16 kHz sound. */
 internal interface CallSound {
@@ -86,7 +84,10 @@ internal class RecordingAudio(private val file: File) : CallSound {
                         val channels = pcm.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         val convert = resampler ?: SpeechSamples(rate, channels).also { resampler = it }
                         if (firstMs < 0L) firstMs = info.presentationTimeUs / 1000
-                        val samples = convert.add(floats(decoder.getOutputBuffer(index)!!, info, pcm))
+                        val encoding = if (pcm.containsKey(MediaFormat.KEY_PCM_ENCODING))
+                            pcm.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
+                        val samples = convert.addPcm(decoder.getOutputBuffer(index)!!, info.offset, info.size,
+                            encoding == AudioFormat.ENCODING_PCM_FLOAT)
                         if (samples.isNotEmpty()) goOn = use(firstMs, samples)
                     }
                     decoder.releaseOutputBuffer(index, false)
@@ -99,14 +100,5 @@ internal class RecordingAudio(private val file: File) : CallSound {
             runCatching { codec?.release() }
             extractor.release()
         }
-    }
-
-    private fun floats(buffer: ByteBuffer, info: MediaCodec.BufferInfo, format: MediaFormat): FloatArray {
-        val data = buffer.duplicate().apply { position(info.offset); limit(info.offset + info.size) }.slice().order(ByteOrder.nativeOrder())
-        val encoding = if (format.containsKey(MediaFormat.KEY_PCM_ENCODING)) format.getInteger(MediaFormat.KEY_PCM_ENCODING)
-            else AudioFormat.ENCODING_PCM_16BIT
-        if (encoding == AudioFormat.ENCODING_PCM_FLOAT) return data.asFloatBuffer().let { f -> FloatArray(f.remaining()).also(f::get) }
-        val shorts = data.asShortBuffer()
-        return FloatArray(shorts.remaining()) { shorts.get(it) / 32768f }
     }
 }

@@ -1,10 +1,14 @@
 package com.vrec.app.transcript
 
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+
 /**
  * Turns decoded audio into what the speech model listens to: one channel at 16 kHz. Works on a
  * stream of chunks, so an hour-long call never has to fit in memory.
  */
-internal class SpeechSamples(private val inputRate: Int, private val channels: Int) {
+internal class SpeechSamples(private val inputRate: Int, private val channels: Int,
+    private val preferNative: Boolean = true) {
     init { require(inputRate > 0 && channels > 0) }
 
     private val step = inputRate.toDouble() / RATE
@@ -12,6 +16,33 @@ internal class SpeechSamples(private val inputRate: Int, private val channels: I
     private var held = FloatArray(0)
     private var heldStart = 0L
     private var nextOutput = 0L
+    private val nativeTail = FloatArray(NativePcmProcessing.MAX_HELD)
+    private val nativeState = LongArray(3)
+
+    /** MediaCodec's borrowed direct buffer is consumed synchronously, then
+     * released by its owner. Retain exactly the existing managed fallback
+     * whenever native is absent, malformed, oversized or unsupported. */
+    fun addPcm(buffer: ByteBuffer, offset: Int, size: Int, floatPcm: Boolean): FloatArray {
+        if (preferNative) {
+            NativePcmProcessing.convert(buffer, offset, size, floatPcm, inputRate, channels,
+                held, heldStart, nextOutput, nativeTail, nativeState)?.let { batch ->
+                // Commit only after a complete valid output. A rejected JNI batch
+                // does not advance time or consume samples from the fallback.
+                held = batch.held
+                heldStart = batch.heldStart
+                nextOutput = batch.next
+                return batch.output
+            }
+        }
+        val data = buffer.duplicate().apply { position(offset); limit(offset + size) }
+            .slice().order(ByteOrder.nativeOrder())
+        val samples = if (floatPcm) data.asFloatBuffer().let { f ->
+            FloatArray(f.remaining()).also(f::get)
+        } else data.asShortBuffer().let { shorts ->
+            FloatArray(shorts.remaining()) { shorts.get(it) / 32768f }
+        }
+        return add(samples)
+    }
 
     /** [samples] are interleaved, -1..1. */
     fun add(samples: FloatArray, count: Int = samples.size): FloatArray {

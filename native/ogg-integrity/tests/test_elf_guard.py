@@ -46,11 +46,13 @@ class ElfGuardTest(unittest.TestCase):
                     with self.assertRaises(AssertionError):
                         guard.verify_archive(apk, expected, guard.CORE_LIBRARY)
 
-    def test_inventory_exports_are_required_on_every_packaged_abi(self):
+    def test_inventory_and_pcm_exports_are_required_on_every_packaged_abi(self):
         expected = {"arm64-v8a", "armeabi-v7a"}
         symbols = [
             b"Java_com_vrec_app_recording_NativeRecordingInventory_summarizeNative",
             b"Java_com_vrec_app_recording_NativeRecordingInventory_retentionNative",
+            b"Java_com_vrec_app_transcript_NativePcmProcessing_resampleNative",
+            b"Java_com_vrec_app_transcript_NativePcmProcessing_peakNative",
         ]
         for include_both in (True, False):
             buf = io.BytesIO()
@@ -62,7 +64,7 @@ class ElfGuardTest(unittest.TestCase):
                 if include_both:
                     self.assertGreater(guard.verify_archive(apk, expected, guard.LIBRARY), 0)
                 else:
-                    with self.assertRaisesRegex(AssertionError, "missing recording inventory JNI export"):
+                    with self.assertRaisesRegex(AssertionError, "missing app-owned Rust JNI export"):
                         guard.verify_archive(apk, expected, guard.LIBRARY)
 
     def test_reject_mismatched_or_unaligned_native_file(self):

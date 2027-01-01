@@ -8,6 +8,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.SystemClock
 import android.util.LruCache
+import com.vrec.app.transcript.NativePcmProcessing
 import java.io.File
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -151,27 +152,35 @@ object RecordingWaveform {
                     if (outputIndex >= 0) {
                         val output = decoder.getOutputBuffer(outputIndex)
                         if (output != null && info.size > 1) {
-                            val data = output.duplicate().order(ByteOrder.LITTLE_ENDIAN)
-                            data.position(info.offset)
-                            data.limit(info.offset + info.size)
-                            val samples = data.slice().order(ByteOrder.LITTLE_ENDIAN)
                             val pcmFormat = decoder.outputFormat
                             val encoding = if (pcmFormat.containsKey(MediaFormat.KEY_PCM_ENCODING))
                                 pcmFormat.getInteger(MediaFormat.KEY_PCM_ENCODING)
                             else AudioFormat.ENCODING_PCM_16BIT
-                            if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
-                                val floats = samples.asFloatBuffer()
-                                val step = max(1, floats.remaining() / 256)
-                                while (floats.hasRemaining()) {
-                                    peak = max(peak, abs(floats.get()).coerceIn(0f, 1f))
-                                    floats.position((floats.position() + step - 1).coerceAtMost(floats.limit()))
-                                }
-                            } else if (encoding == AudioFormat.ENCODING_PCM_16BIT) {
-                                val shorts = samples.asShortBuffer()
-                                val step = max(1, shorts.remaining() / 256)
-                                while (shorts.hasRemaining()) {
-                                    peak = max(peak, abs(shorts.get().toInt()) / 32768f)
-                                    shorts.position((shorts.position() + step - 1).coerceAtMost(shorts.limit()))
+                            val nativePeak = if (encoding == AudioFormat.ENCODING_PCM_FLOAT ||
+                                encoding == AudioFormat.ENCODING_PCM_16BIT)
+                                NativePcmProcessing.peak(output, info.offset, info.size,
+                                    encoding == AudioFormat.ENCODING_PCM_FLOAT) else null
+                            if (nativePeak != null) {
+                                peak = max(peak, nativePeak)
+                            } else {
+                                val data = output.duplicate().order(ByteOrder.LITTLE_ENDIAN)
+                                data.position(info.offset)
+                                data.limit(info.offset + info.size)
+                                val samples = data.slice().order(ByteOrder.LITTLE_ENDIAN)
+                                if (encoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                    val floats = samples.asFloatBuffer()
+                                    val step = max(1, floats.remaining() / 256)
+                                    while (floats.hasRemaining()) {
+                                        peak = max(peak, abs(floats.get()).coerceIn(0f, 1f))
+                                        floats.position((floats.position() + step - 1).coerceAtMost(floats.limit()))
+                                    }
+                                } else if (encoding == AudioFormat.ENCODING_PCM_16BIT) {
+                                    val shorts = samples.asShortBuffer()
+                                    val step = max(1, shorts.remaining() / 256)
+                                    while (shorts.hasRemaining()) {
+                                        peak = max(peak, abs(shorts.get().toInt()) / 32768f)
+                                        shorts.position((shorts.position() + step - 1).coerceAtMost(shorts.limit()))
+                                    }
                                 }
                             }
                             outputs++

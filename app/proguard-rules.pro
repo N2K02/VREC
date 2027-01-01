@@ -46,3 +46,8 @@
 -keep class com.vrec.app.recording.NativeRecordingInventory {
     native <methods>;
 }
+
+# Direct-buffer PCM processing uses exact JNI method names in release builds.
+-keep class com.vrec.app.transcript.NativePcmProcessing {
+    native <methods>;
+}

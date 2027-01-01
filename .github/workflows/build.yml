@@ -101,12 +101,9 @@ jobs:
           fi
           echo "Version: $ver (previous: ${last:-none})"
 
-          # Build notes from commits since the previous release.
-          prev=""
-          if [ -n "$last" ] && git rev-parse -q --verify "refs/tags/$last" >/dev/null; then prev="$last"; fi
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          changes=$(git log --no-merges --pretty='- %s' "$range" | head -40)
-          [ -n "$changes" ] || changes="- Maintenance and build updates"
+          # Curated, independent channel notes; never reprint old commits or the other track.
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then channel=Experimental; else channel=Stable; fi
+          changes=$(python3 .github/scripts/release_notes.py "$channel")
 
           {
             echo "## $APP $ver"
@@ -119,7 +116,7 @@ jobs:
             echo "### Install"
             echo "Download the APK below and install it on your phone."
             echo
-            echo "_Built from ${BUILD_COMMIT::7} ${prev:+· changes since $prev}_"
+            echo "_Built from ${BUILD_COMMIT::7}_"
           } > release-notes.md
           cat release-notes.md
 

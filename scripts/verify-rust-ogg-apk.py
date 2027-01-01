@@ -58,8 +58,10 @@ def verify_archive(apk, expected, library):
             for symbol in (
                 b"Java_com_vrec_app_recording_NativeRecordingInventory_summarizeNative",
                 b"Java_com_vrec_app_recording_NativeRecordingInventory_retentionNative",
+                b"Java_com_vrec_app_transcript_NativePcmProcessing_resampleNative",
+                b"Java_com_vrec_app_transcript_NativePcmProcessing_peakNative",
             ):
-                assert symbol in data, f"{abi}: missing recording inventory JNI export"
+                assert symbol in data, f"{abi}: missing app-owned Rust JNI export"
         if library == UPDATER_LIBRARY:
             assert hashlib.sha256(data).hexdigest() == UPDATER_DIGESTS[abi], f"{abi}: updater JNI differs from reviewed AAR"
             assert b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan" in data, f"{abi}: missing updater metadata JNI export"

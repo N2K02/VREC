@@ -116,6 +116,28 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn('@RequiresApi(Build.VERSION_CODES.Q)', shell)
         self.assertIn('if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&', shell)
 
+    def test_curated_release_notes_are_bounded_and_channel_specific(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_notes", ROOT / ".github/scripts/release_notes.py")
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        raw = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+        experimental = notes.render(raw, "Experimental")
+        stable = notes.render(raw, "Stable")
+        self.assertNotEqual(experimental, stable)
+        self.assertEqual(experimental.splitlines(), raw.split("## Stable")[0].strip().splitlines()[2:])
+        self.assertEqual(stable.splitlines(), raw.split("## Stable")[1].strip().splitlines())
+        for bad in ("", raw + "\n## Experimental\n", raw + "\nuncategorized", raw + "x" * 8193,
+                    raw.replace("- Improved:", "- unknown:", 1)):
+            with self.assertRaises(ValueError):
+                notes.render(bad, "Experimental")
+        with self.assertRaises(ValueError):
+            notes.render(raw, "Unspecified")
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn('channel=Experimental; else channel=Stable', build)
+        self.assertIn('python3 .github/scripts/release_notes.py "$channel"', build)
+        self.assertNotIn("git log --no-merges", build)
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
