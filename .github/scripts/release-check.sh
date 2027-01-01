@@ -145,6 +145,7 @@ reliability appearance "$PKG" "$WORK/shots" dashboard-settings-grouped-large "Ca
 ui tap "Connection" 20 || fail "No Connection destination in grouped Settings"
 ui wait "Connection selection" 20 || fail "Connection did not open"
 reliability screen "$PKG" "$WORK/shots" connection-settings "Connection selection"
+reliability appearance "$PKG" "$WORK/shots" connection-settings-dark-large "Connection selection"
 ui tap "Navigate up" 20 || fail "No return to grouped Settings from Connection"
 ui tap "About & updates" 20 || fail "No shared updater page"
 ui wait "Experimental updates" 20 || fail "Shared updater page did not render"
@@ -162,6 +163,7 @@ done
 [ "$UPDATER_NATIVE" = yes ] || fail "The minified shared updater did not execute the Rust metadata scanner"
 echo "::notice title=Rust updater metadata::Native scan active in real VREC consumer"
 shot updater-page
+reliability appearance "$PKG" "$WORK/shots" updater-page-dark-large "Experimental updates"
 ui tap "Home" 20 || fail "No Home after shared updater check"
 echo "::notice title=Shared updater::Minified app updater page rendered"
 
@@ -215,6 +217,7 @@ logged "Recording inventory summary: Rust" 15 || fail "The real Home inventory d
 ui tap "Settings" 20 || fail "No Settings for backup"
 ui tap "Backup & restore" 20 || fail "No encrypted backup page"
 reliability screen "$PKG" "$WORK/shots" backup-settings "Create encrypted backup" "Restore from backup"
+reliability appearance "$PKG" "$WORK/shots" backup-settings-dark-large "Create encrypted backup"
 ui tap "Create encrypted backup" 20 || fail "No backup create action"
 python3 "$HERE/backup_export_check.py" || fail "Signed encrypted backup failed"
 logged "Backup metadata preflight: Rust" 10 || fail "Signed backup did not run Rust metadata preflight"

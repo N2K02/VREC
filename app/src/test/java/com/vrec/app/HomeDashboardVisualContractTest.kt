@@ -149,6 +149,23 @@ class HomeDashboardVisualContractTest {
         assertTrue(release.contains("Rust metadata (array|object) scan active"))
     }
 
+    @Test fun darkRecordingMetadataUsesNeutralSurfacesWithoutLosingMeaningfulDirection() {
+        val badges = read("app/src/main/java/com/vrec/app/ui/RecordingMetadataBadges.kt")
+        val access = read("app/src/main/java/com/vrec/app/ui/TelecomAdbInstructionCard.kt")
+        assertTrue(badges.contains("val sourceTint = if (dark) MaterialTheme.colorScheme.onSurfaceVariant"))
+        assertTrue(badges.contains("val fill = if (dark) scheme.surfaceContainerHigh"))
+        assertTrue(badges.contains("val stroke = if (dark) scheme.outlineVariant"))
+        assertTrue(badges.contains("if (video && !dark)"))
+        assertTrue(badges.contains("Icons.Filled.CallReceived"))
+        assertTrue(badges.contains("Icons.Filled.CallMade"))
+        assertTrue(badges.contains("contentDescription = if (video) \"Video call\" else \"Call\""))
+        assertTrue(badges.contains("if (drawable != null)"))
+        assertTrue(access.contains("N2K02DashboardStatusChip("))
+        assertTrue(access.contains("N2K02DashboardTone.GOOD"))
+        assertTrue(access.contains("N2K02DashboardTone.WARN"))
+        assertTrue(access.contains("N2K02DashboardTone.NEUTRAL"))
+    }
+
     @Test fun helperActionsAndPermissionsRemainGuarded() {
         val adb = read("app/src/main/java/com/vrec/app/ui/AdbDashboard.kt")
         val setup = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")

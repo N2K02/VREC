@@ -57,13 +57,15 @@ internal fun RecordingMetadataBadges(
 ) {
     val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
     val accent = RecordingListLabels.sourceAccent(kind, sourcePackage)
-    val sourceTint = when (accent) {
+    // App identities remain visible via their actual icon and label; dark
+    // mode does not need an additional colored background for each category.
+    val sourceTint = if (dark) MaterialTheme.colorScheme.onSurfaceVariant else when (accent) {
         RecordingListLabels.SourceAccent.GREEN ->
-            if (dark) Color(0xFF91E3AF) else Color(0xFF247344)
+            Color(0xFF247344)
         RecordingListLabels.SourceAccent.BLUE ->
-            if (dark) Color(0xFFA3D0FF) else Color(0xFF22649F)
+            Color(0xFF22649F)
         RecordingListLabels.SourceAccent.VIOLET ->
-            if (dark) Color(0xFFD3BDF6) else Color(0xFF7351AA)
+            Color(0xFF7351AA)
         RecordingListLabels.SourceAccent.NEUTRAL ->
             MaterialTheme.colorScheme.onSurfaceVariant
     }
@@ -87,11 +89,14 @@ internal fun RecordingMetadataBadges(
     }
 }
 
-/** Subtle tinted surface + fine outline avoids bulky solid-color pills. */
+/** Charcoal surface in dark mode; optional semantic ink remains on compact icons and text. */
+@Composable
 private fun Modifier.metadataPill(tint: Color, dark: Boolean): Modifier {
     val shape = RoundedCornerShape(50)
-    return background(tint.copy(alpha = if (dark) 0.15f else 0.09f), shape)
-        .border(0.75.dp, tint.copy(alpha = if (dark) 0.32f else 0.22f), shape)
+    val scheme = MaterialTheme.colorScheme
+    val fill = if (dark) scheme.surfaceContainerHigh else tint.copy(alpha = 0.09f)
+    val stroke = if (dark) scheme.outlineVariant else tint.copy(alpha = 0.22f)
+    return background(fill, shape).border(0.75.dp, stroke, shape)
 }
 
 @Composable
@@ -157,9 +162,8 @@ private fun SourceAppBadge(
 private fun MediaTypeBadge(mediaType: String?, dark: Boolean) {
     val video = RecordingListLabels.mediaBadge(mediaType) ==
         RecordingListLabels.MediaBadge.VIDEO
-    val tint = if (video) {
-        if (dark) Color(0xFFFFD19C) else Color(0xFF905917)
-    } else MaterialTheme.colorScheme.onSurfaceVariant
+    val tint = if (video && !dark) Color(0xFF905917)
+        else MaterialTheme.colorScheme.onSurfaceVariant
     Icon(
         imageVector = if (video) Icons.Filled.Videocam else Icons.Filled.Call,
         contentDescription = if (video) "Video call" else "Call",

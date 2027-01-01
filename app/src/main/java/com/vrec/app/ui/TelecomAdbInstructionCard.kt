@@ -43,6 +43,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -231,6 +232,19 @@ fun TelecomAdbInstructionCard(onAccessChanged: () -> Unit = {}) {
 
 @Composable
 private fun PermissionStatusBadge(label: String, granted: Boolean) {
+    if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) {
+        dev.n2k02.theme.N2K02DashboardStatusChip(
+            text = label,
+            tone = when {
+                granted -> dev.n2k02.theme.N2K02DashboardTone.GOOD
+                label == "Unavailable" -> dev.n2k02.theme.N2K02DashboardTone.NEUTRAL
+                else -> dev.n2k02.theme.N2K02DashboardTone.WARN
+            },
+            icon = if (granted) Icons.Filled.CheckCircle else Icons.Filled.ErrorOutline,
+            compact = true,
+        )
+        return
+    }
     Surface(
         shape = RoundedCornerShape(50),
         color = if (granted) Color(0xFF176C45) else Color(0xFFB3261E),
