@@ -6,8 +6,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-REVIEWED_UPDATER = "0.1.0-exp-a75ac468a5bf"
-UPDATER_SHA256 = "f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"
+REVIEWED_UPDATER = "0.1.0-exp-c34ddeea1260"
+UPDATER_SHA256 = "54e84552dbb1dc94c08c0e51deb7ce790ce5b721b00e136792d73d21cf82ba94"
 
 def supported_updater_version(version):
     return version == REVIEWED_UPDATER or (
@@ -33,6 +33,7 @@ class PublicReleaseContract(unittest.TestCase):
             self.assertIn(UPDATER_SHA256, build)
             self.assertIn("dependsOn(verifyExperimentalUpdaterArtifact)", build)
             self.assertIn("dependsOn(verifyNetworkCoreArtifact)", build)
+            self.assertIn("libn2k02_updater_metadata.so", build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
@@ -40,7 +41,7 @@ class PublicReleaseContract(unittest.TestCase):
     def test_exact_experimental_public_adapter_pin_only(self):
         for version in (REVIEWED_UPDATER, "0.1.34", "0.1.54"):
             self.assertTrue(supported_updater_version(version))
-        for version in ("0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
+        for version in ("0.1.0-exp-a75ac468a5bf", "0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
             self.assertFalse(supported_updater_version(version))
 
     def test_stable_has_one_automatic_trigger(self):
