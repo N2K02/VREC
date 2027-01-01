@@ -128,10 +128,14 @@ helper_pid() { adb shell "ps -A -o USER,PID,ARGS" | awk '$1 == "shell" && /com[.
 helper_runs() { [ -n "$(helper_pid)" ]; }
 helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
+reliability screen "$PKG" "$WORK/shots" dashboard-home "Call recording" "Recordings"
+reliability appearance "$PKG" "$WORK/shots" dashboard-home-dark-large "Call recording"
+
 
 # Open the real shared updater UI in the minified release without changing
 # update channels, authorizing a transfer, or installing any update.
 ui tap "Settings" 20 || fail "No Settings for shared updater smoke"
+reliability screen "$PKG" "$WORK/shots" dashboard-settings "Recording" "About & updates"
 ui tap "About & updates" 20 || fail "No shared updater page"
 ui wait "Experimental updates" 20 || fail "Shared updater page did not render"
 alive "Shared updater page open"
@@ -272,7 +276,8 @@ finished 20260101_100000_OUT.ogg || fail "The long transcript never finished"
 [ "$KILLED" = yes ] || fail "The speech process was never interrupted"
 transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
 python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
-adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; reliability screen "$PKG" "$WORK/shots" recordings
+adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; reliability screen "$PKG" "$WORK/shots" recordings "More recording options"
+reliability appearance "$PKG" "$WORK/shots" recordings-dark-large "More recording options"
 
 # --- Deleting a recording, or choosing another language, while its transcript is being written -------
 PROBLEMS=0

@@ -5,6 +5,8 @@ import android.view.View
 import android.widget.ImageView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -42,6 +44,7 @@ import kotlinx.coroutines.withContext
  * Two compact informational chips, independent of recording playback:
  * the originating app/phone source and the observed call direction.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun RecordingMetadataBadges(
     kind: RecordingListLabels.SourceKind,
@@ -64,14 +67,12 @@ internal fun RecordingMetadataBadges(
         RecordingListLabels.SourceAccent.NEUTRAL ->
             MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Row(
+    FlowRow(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp),
     ) {
-        Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-            SourceAppBadge(kind, sourcePackage, sourceLabel, sourceTint, dark)
-        }
+        SourceAppBadge(kind, sourcePackage, sourceLabel, sourceTint, dark)
         if (kind == RecordingListLabels.SourceKind.APP) {
             MediaTypeBadge(callMediaType, dark)
         }

@@ -117,9 +117,13 @@ dependencies {
     debugImplementation("androidx.compose.ui:ui-tooling")
 }
 
- // Opt-in compile-only shared library evaluation; no production runtime cutover.
+// Exact reviewed shared dashboard release; no automatic version selection.
+val themeVersion = "0.1.0-exp-05d6fd1ad0ba"
+configurations.configureEach {
+    resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
+}
 dependencies {
-    implementation("dev.n2k02:theme:0.1.21")
+    implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
         implementation("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf")
     implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     // Explicitly anchor the same updater runtime dependency on all app classpaths.
@@ -182,7 +186,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to "0.1.21", "updater" to "0.1.0-exp-a75ac468a5bf", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
+        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-a75ac468a5bf", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -341,4 +345,23 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
 }
 tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyNetworkCoreArtifact)
+}
+
+// Read back the independently verified experimental dashboard AAR before either APK.
+val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact") {
+    group = "verification"
+    doLast {
+        val artifact = configurations.detachedConfiguration(
+            dependencies.create("dev.n2k02:theme:$themeVersion@aar")
+        ).apply { isTransitive = false }.singleFile
+        val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
+            .joinToString("") { "%02x".format(it.toInt() and 255) }
+        check(digest == "f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a") {
+            "Shared dashboard Theme AAR checksum mismatch"
+        }
+        println("Verified exact dashboard Theme AAR, sha256=$digest")
+    }
+}
+tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
+    dependsOn(verifyDashboardThemeArtifact)
 }

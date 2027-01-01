@@ -68,7 +68,10 @@ class AdbBrokenStreamRecoveryTest {
     @Test fun verifiedSharedLibraryUpgradeKeepsAdbRecoveryBuildable() {
         val build = listOf(File("app/build.gradle.kts"), File("../app/build.gradle.kts"))
             .first { it.isFile }.readText()
-        assertTrue(build.contains("dev.n2k02:theme:0.1.21"))
+        assertTrue(build.contains("val themeVersion = \"0.1.0-exp-05d6fd1ad0ba\""))
+        assertTrue(build.contains("strictly(themeVersion)"))
+        assertTrue(build.contains("f49514f8d1e2e0577afd8ff29dd0026645ccf683a47d8cf51ed0befb343c660a"))
+        assertTrue(build.contains("dependsOn(verifyDashboardThemeArtifact)"))
         assertTrue(build.contains("dev.n2k02:updater:0.1.0-exp-a75ac468a5bf"))
         assertTrue(build.contains("\"updater\" to \"0.1.0-exp-a75ac468a5bf\""))
         assertTrue(build.contains("f3377ae899420df89815a68bd5febd8afcdb9c44ee3825d44e728d3f9254cbb1"))

@@ -13,6 +13,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Storage
+import dev.n2k02.theme.N2K02DashboardMetricGrid
+import dev.n2k02.theme.N2K02DashboardMetricItem
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -34,8 +41,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -685,19 +690,18 @@ private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> U
             colors = CardDefaults.cardColors(containerColor = HomePanelStyle.color()),
             border = HomePanelStyle.border(),
         ) {
-            androidx.compose.material3.ListItem(
-                headlineContent = { Text("Recordings") },
-                supportingContent = { Text("Play, organize, and share saved calls") },
-                leadingContent = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+            N2K02DashboardSectionHeader(
+                title = "Recordings",
+                subtitle = "Play, organize, and share saved calls",
+                icon = Icons.Rounded.Folder,
+                modifier = Modifier.padding(16.dp),
+                trailingAction = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
             )
             RecordingLibraryStatBadges(libraryStats)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecordingLibraryStatBadges(result: Result<RecordingLibraryStats>?) {
     val stats = result?.getOrNull()
@@ -711,30 +715,23 @@ private fun RecordingLibraryStatBadges(result: Result<RecordingLibraryStats>?) {
         )
         return
     }
-    FlowRow(
-        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        RecordingLibraryStatBadge("${stats.count} saved")
-        RecordingLibraryStatBadge("${stats.durationLabel()} · ${if (stats.hasUnknownDuration) "Known time" else "Total time"}")
-        RecordingLibraryStatBadge("${android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes)} · Audio")
-    }
-}
-
-@Composable
-private fun RecordingLibraryStatBadge(label: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
-        )
-    }
+    N2K02DashboardMetricGrid(
+        items = listOf(
+            N2K02DashboardMetricItem("Saved", stats.count.toString(), Icons.Rounded.Folder),
+            N2K02DashboardMetricItem(
+                if (stats.hasUnknownDuration) "Known time" else "Total time",
+                stats.durationLabel(), Icons.Rounded.AccessTime,
+            ),
+            N2K02DashboardMetricItem(
+                "Audio",
+                android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes),
+                Icons.Rounded.Storage,
+            ),
+        ),
+        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        preferredColumns = 3,
+        compact = true,
+    )
 }
 
 /** User choice, verified readiness, and actual recording state are distinct. */
@@ -757,29 +754,29 @@ private fun RecordingMasterCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) {
-                    Text("Call recording", style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold)
-                    Text(status.label, style = MaterialTheme.typography.bodyMedium)
-                }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onEnabledChange,
-                    enabled = RecordingTransportPresentation.canChangeMasterToggle(state, shellActive),
-                    modifier = Modifier.semantics { contentDescription = "Enable call recording" },
-                )
-            }
-            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text("${backend.title} · ${if (ready) "Ready" else "Not ready"}",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium)
-            }
+            N2K02DashboardSectionHeader(
+                title = "Call recording",
+                subtitle = status.label,
+                icon = Icons.Rounded.Mic,
+                tone = when {
+                    status.captureActive -> N2K02DashboardTone.GOOD
+                    !enabled -> N2K02DashboardTone.NEUTRAL
+                    ready -> N2K02DashboardTone.GOOD
+                    else -> N2K02DashboardTone.WARN
+                },
+                trailingAction = {
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = onEnabledChange,
+                        enabled = RecordingTransportPresentation.canChangeMasterToggle(state, shellActive),
+                        modifier = Modifier.semantics { contentDescription = "Enable call recording" },
+                    )
+                },
+            )
+            N2K02DashboardStatusChip(
+                text = "${backend.title} · ${if (ready) "Ready" else "Not ready"}",
+                tone = if (ready) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+            )
             if (actionLabel != null) {
                 if (ready) {
                     androidx.compose.material3.TextButton(onClick = onNextAction) { Text(actionLabel) }

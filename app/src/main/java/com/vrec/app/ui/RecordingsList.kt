@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +51,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import dev.n2k02.theme.N2K02DashboardSearchField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Call
@@ -406,11 +408,11 @@ fun RecordingsList() {
                     )
                 }
             }
-            IconButton(onClick = { refresh++ }, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = { refresh++ }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh recordings")
             }
             Box {
-                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "More recording options")
                 }
                 DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
@@ -483,18 +485,14 @@ fun RecordingsList() {
 
     if (transcriptOffer && recordings.isNotEmpty()) TranscriptOffer { transcriptOffer = false }
     if (recordings.isNotEmpty()) {
-        OutlinedTextField(value = search, onValueChange = {
-            if (search != it) selectedPaths = emptySet()
-            search = it
-        }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, shape = RoundedCornerShape(24.dp),
-            label = { Text(maxLines = 1, overflow = TextOverflow.Ellipsis, text = if (transcripts.isEmpty()) "Search caller, number, note…" else "Search names, notes, words…") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (search.isNotEmpty()) IconButton(onClick = { search = ""; selectedPaths = emptySet() }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                }
-            })
+        N2K02DashboardSearchField(
+            value = search,
+            onValueChange = {
+                if (search != it) selectedPaths = emptySet()
+                search = it
+            },
+            label = if (transcripts.isEmpty()) "Search caller, number, note…" else "Search names, notes, words…",
+        )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -901,7 +899,7 @@ private fun RecordingRow(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
-                active -> if (dark) HomePanelStyle.darkActiveColor
+                active -> if (dark) HomePanelStyle.color(highlight = true)
                     else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                 else -> HomePanelStyle.color()
             },
@@ -928,7 +926,7 @@ private fun RecordingRow(
                                 else if (active) "Resume recording" else "Play recording")
                     }
                 }
-                Column(Modifier.weight(1f).clickable { if (selectionMode) onSelect() else onOpen() },
+                Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable { if (selectionMode) onSelect() else onOpen() },
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,

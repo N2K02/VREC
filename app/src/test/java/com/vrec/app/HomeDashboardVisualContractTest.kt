@@ -35,7 +35,11 @@ class HomeDashboardVisualContractTest {
         val access = read("app/src/main/java/com/vrec/app/ui/PermissionDashboardCard.kt")
         val setup = read("app/src/main/java/com/vrec/app/ui/LocalAdbHomeCard.kt")
         val palette = read("app/src/main/java/com/vrec/app/ui/HomePanelStyle.kt")
-        assertTrue(palette.contains("Color(0xFF272C34)"))
+        assertTrue(palette.contains("scheme.surfaceContainerLow"))
+        assertTrue(palette.contains("scheme.surfaceContainerHigh"))
+        assertTrue(palette.contains("scheme.outlineVariant"))
+        assertTrue(main.contains("N2K02DashboardMetricGrid("))
+        assertTrue(main.contains("stats.hasUnknownDuration"))
         assertTrue(palette.contains("BorderStroke(1.dp, stroke)"))
         assertTrue(main.contains("HomePanelStyle.border(highlight = enabled)") ||
             main.contains("HomePanelStyle.border(highlight = ready && enabled)"))
@@ -56,7 +60,7 @@ class HomeDashboardVisualContractTest {
         assertTrue(main.contains("RecordingMasterCard("))
         assertTrue(main.contains("ManualRecordingCard("))
         assertTrue(main.contains("Enable call recording"))
-        assertTrue(main.contains("Text(status.label"))
+        assertTrue(main.contains("subtitle = status.label"))
         val compactManual = main.substringAfter("private fun ManualRecordingCard(")
             .substringBefore("/** Live capture:")
         assertTrue(compactManual.contains("modifier = Modifier.weight(1f)"))
@@ -92,6 +96,27 @@ class HomeDashboardVisualContractTest {
         assertTrue(helper.contains("suspend fun startCurrentCall("))
         assertTrue(coordinator.contains("verifyVoipShellCapture("))
         assertFalse(main.contains("ManualRecordButton("))
+    }
+
+    @Test fun sharedDashboardPreservesThemeAndAccessibleLibraryControls() {
+        val theme = read("app/src/main/java/com/vrec/app/ui/theme/Theme.kt")
+        val list = read("app/src/main/java/com/vrec/app/ui/RecordingsList.kt")
+        val badges = read("app/src/main/java/com/vrec/app/ui/RecordingMetadataBadges.kt")
+        val settings = read("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt")
+        val release = read(".github/scripts/release-check.sh")
+        assertTrue(theme.contains("N2K02Theme {"))
+        assertTrue(theme.contains("N2K02DashboardTheme(coolDarkPalette = true, content = content)"))
+        assertTrue(list.contains("N2K02DashboardSearchField("))
+        assertTrue(list.contains("if (search != it) selectedPaths = emptySet()"))
+        assertTrue(list.contains("IconButton(onClick = { refresh++ }, modifier = Modifier.size(48.dp))"))
+        assertTrue(list.contains("IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(48.dp))"))
+        assertTrue(badges.contains("FlowRow("))
+        assertTrue(badges.contains("DirectionBadge(directionLabel, dark)"))
+        assertTrue(settings.contains("N2K02DashboardSectionHeader("))
+        assertTrue(settings.contains("onClick = { onSectionChange(destination) }"))
+        assertTrue(settings.contains("onClick = { onSectionChange(SettingsDestination.UPDATES) }"))
+        assertTrue(release.contains("dashboard-home-dark-large"))
+        assertTrue(release.contains("recordings-dark-large"))
     }
 
     @Test fun helperActionsAndPermissionsRemainGuarded() {

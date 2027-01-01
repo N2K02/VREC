@@ -18,8 +18,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Surface
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,7 +37,6 @@ import com.vrec.app.experimental.adb.ExperimentalRecording
 import kotlinx.coroutines.launch
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Article
@@ -138,25 +138,41 @@ internal fun SettingsScreen(
                 SettingsDestination.RECORDING, SettingsDestination.FLOATING_CONTROLS,
                 SettingsDestination.VOIP, SettingsDestination.TRANSCRIPTS, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
             ).forEach { destination ->
-                ListItem(
-                    headlineContent = { Text(destination.title) },
-                    supportingContent = { Text(destination.subtitle) },
-                    leadingContent = { Icon(destination.icon, contentDescription = null) },
-                    trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                    modifier = Modifier.clickable { onSectionChange(destination) },
-                )
+                Surface(
+                    onClick = { onSectionChange(destination) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(24.dp),
+                    color = HomePanelStyle.color(),
+                    border = HomePanelStyle.border(),
+                ) {
+                    N2K02DashboardSectionHeader(
+                        title = destination.title,
+                        subtitle = destination.subtitle,
+                        icon = destination.icon,
+                        compact = true,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        trailingAction = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
+                    )
+                }
             }
             HorizontalDivider()
-            ListItem(
-                headlineContent = { Text(SettingsDestination.UPDATES.title) },
-                supportingContent = {
-                    Text(if (updateStatus.hasPendingUpdate()) "A new update is available"
-                        else SettingsDestination.UPDATES.subtitle)
-                },
-                leadingContent = { Icon(SettingsDestination.UPDATES.icon, contentDescription = null) },
-                trailingContent = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
-                modifier = Modifier.clickable { onSectionChange(SettingsDestination.UPDATES) },
-            )
+            Surface(
+                onClick = { onSectionChange(SettingsDestination.UPDATES) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(24.dp),
+                color = HomePanelStyle.color(),
+                border = HomePanelStyle.border(),
+            ) {
+                N2K02DashboardSectionHeader(
+                    title = SettingsDestination.UPDATES.title,
+                    subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available"
+                        else SettingsDestination.UPDATES.subtitle,
+                    icon = SettingsDestination.UPDATES.icon,
+                    compact = true,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    trailingAction = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                )
+            }
         } else {
         if (section == SettingsDestination.RECORDING) {
             RecordingSettingsCard("Recording behavior", Icons.Rounded.Tune) {
@@ -492,15 +508,9 @@ private fun VrecAdbOptions(accessibilityEnabled: Boolean, onOpenAccessibility: (
 
 @Composable
 private fun SettingCard(title: String, content: @Composable () -> Unit) {
-    Card(
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-            content()
-        }
+    N2K02DashboardPanel {
+        Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+        content()
     }
 }
 
@@ -525,24 +535,11 @@ private fun RecordingSettingsCard(
     action: @Composable (() -> Unit)? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    Card(
-        shape = RoundedCornerShape(28.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Text(
-                    title,
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    modifier = Modifier.weight(1f).padding(start = 12.dp),
-                )
-                action?.invoke()
-            }
-            content()
-        }
+    N2K02DashboardPanel {
+        N2K02DashboardSectionHeader(title = title, icon = icon, compact = true)
+        // Keep long actions outside the header; they remain readable on narrow screens.
+        action?.invoke()
+        content()
     }
 }
 
