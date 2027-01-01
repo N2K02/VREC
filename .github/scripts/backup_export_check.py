@@ -38,7 +38,7 @@ def wait_for(find, timeout=45):
     deadline=time.monotonic()+timeout
     while time.monotonic()<deadline:
         value=find(ui.nodes())
-        if value: return value
+        if value is not None: return value
         time.sleep(1)
     raise AssertionError("Expected backup UI not found")
 
@@ -61,6 +61,11 @@ def self_test():
     moved.set("focused","true")
     assert fresh_field([first,moved],1,True) is moved
     assert keyboard_shown("mInputShown=true") and not keyboard_shown("mInputShown=false")
+    # XML leaf controls are valid selections even though bool(element) is
+    # false when they have no children. Exercise the actual polling helper.
+    from unittest.mock import patch
+    with patch.object(ui,"nodes",return_value=[doc]):
+        assert wait_for(document_save,1) is doc
 
 def main():
     self_test()
