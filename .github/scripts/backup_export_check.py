@@ -7,7 +7,7 @@ import ui
 
 PKG = "com.vrec.app"
 DOCS = {"com.android.documentsui", "com.google.android.documentsui"}
-FIXTURE = "SyntheticVrecTest2027"
+FIXTURE = "VrecTest2027"
 
 def password_fields(found):
     return sorted([n for n in found if n.get("package") == PKG
@@ -23,8 +23,48 @@ def fresh_field(found, index, focused=False):
     return field if not focused or field.get("focused")=="true" else None
 
 def choose_location(found):
-    return next((n for n in ui.matching(found,"Choose location")
-                 if n.get("enabled")!="false"),None)
+    # A disabled Compose button can still have an enabled text descendant.
+    # Require the actual clickable button/ancestor, not its text leaf.
+    return next((n for n in found if n.get("package")==PKG and
+                 n.get("clickable")=="true" and n.get("enabled")=="true" and
+                 any("Choose location" in (c.get("text"),c.get("content-desc"))
+                     for c in n.iter("node"))),None)
+
+def password_count(node):
+    value=node.get("text") or ""
+    if value in ("","Passphrase","Confirm passphrase"):
+        return 0
+    # The emulator exposes masked characters; some keyboards briefly show the
+    # last typed character. Never print an editable field value.
+    if len(value)<=len(FIXTURE) and all(c in "•*" or c==FIXTURE[i] for i,c in enumerate(value)):
+        return len(value)
+    return -1
+
+def focused_at_length(found,index,length):
+    field=fresh_field(found,index,focused=True)
+    return field if field is not None and password_count(field)==length else None
+
+def type_field(index):
+    for attempt in range(3):
+        field=wait_for(lambda ns:fresh_field(ns,index))
+        ui.tap(field)
+        focused=wait_for(lambda ns:fresh_field(ns,index,focused=True),15)
+        if password_count(focused)!=0:
+            ui.adb("shell","input","keyevent","KEYCODE_MOVE_END")
+            ui.adb("shell","input","keyevent",*(["KEYCODE_DEL"]*(len(FIXTURE)+4)))
+            wait_for(lambda ns:focused_at_length(ns,index,0),10)
+        try:
+            # input text can drop key events on a loaded emulator. Verify the
+            # exact masked character count for each short chunk before sending
+            # the next; re-enter from a cleared, freshly focused field if short.
+            for start in range(0,len(FIXTURE),3):
+                chunk=FIXTURE[start:start+3]
+                ui.adb("shell","input","text",chunk)
+                wait_for(lambda ns:focused_at_length(ns,index,start+len(chunk)),8)
+            return
+        except AssertionError:
+            if attempt==2: raise AssertionError("Synthetic password field did not receive all characters")
+    raise AssertionError("Synthetic password entry failed")
 
 def keyboard_shown(dump):
     return re.search(r"\bmInputShown=true\b",dump) is not None
@@ -61,6 +101,17 @@ def self_test():
     moved.set("focused","true")
     assert fresh_field([first,moved],1,True) is moved
     assert keyboard_shown("mInputShown=true") and not keyboard_shown("mInputShown=false")
+    leaf=ET.fromstring('<node package="com.vrec.app" text="Choose location" enabled="true"/>')
+    disabled=ET.fromstring('<node package="com.vrec.app" clickable="true" enabled="false"><node text="Choose location" /></node>')
+    enabled=ET.fromstring('<node package="com.vrec.app" clickable="true" enabled="true"><node text="Choose location" /></node>')
+    assert choose_location([leaf,disabled]) is None
+    assert choose_location([leaf,enabled]) is enabled
+    moved.set("text","•••")
+    assert password_count(moved)==3
+    assert focused_at_length([first,moved],1,3) is moved
+    assert focused_at_length([first,moved],1,12) is None
+    moved.set("text","••X")
+    assert password_count(moved)==-1
     # XML leaf controls are valid selections even though bool(element) is
     # false when they have no children. Exercise the actual polling helper.
     from unittest.mock import patch
@@ -76,20 +127,27 @@ def main():
     # each layout and verify the selected edit field actually holds focus
     # before typing. Never tap a saved coordinate from the previous layout.
     for index in range(2):
-        field=wait_for(lambda ns: fresh_field(ns,index))
-        ui.tap(field)
-        wait_for(lambda ns: fresh_field(ns,index,focused=True),15)
-        ui.adb("shell","input","text",FIXTURE)
-    # Prefer the currently visible enabled action; if the IME obscures it,
-    # only send Back when the dialog is still present and Android confirms
-    # that the input method is shown.
+        type_field(index)
     found=ui.nodes()
     button=choose_location(found)
     if button is None and len(password_fields(found))==2 and keyboard_shown(
         ui.adb("shell","dumpsys","input_method")
     ):
         ui.adb("shell","input","keyevent","KEYCODE_BACK")
-    button=wait_for(choose_location,20)
+    # The actual enabled button additionally proves passphrase confirmation
+    # matches, not only that masked text has the expected length.
+    try:
+        button=wait_for(choose_location,15)
+    except AssertionError:
+        # A rare same-length wrong character can still leave confirmation
+        # disabled. One bounded retry enters both fields anew.
+        for index in range(2): type_field(index)
+        found=ui.nodes()
+        if choose_location(found) is None and len(password_fields(found))==2 and keyboard_shown(
+            ui.adb("shell","dumpsys","input_method")
+        ):
+            ui.adb("shell","input","keyevent","KEYCODE_BACK")
+        button=wait_for(choose_location,15)
     ui.tap(button)
     ui.tap(wait_for(document_save,40))
     wait_for(lambda ns: next((n for n in ns if n.get("package")==PKG and
