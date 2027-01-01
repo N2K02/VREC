@@ -297,3 +297,4 @@ mod tests {
 
 mod insight_rank;
 mod backup_metadata;
+mod library_index;

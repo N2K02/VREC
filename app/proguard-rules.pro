@@ -35,3 +35,8 @@
 -keep class com.vrec.app.backup.NativeBackupMetadata {
     native <methods>;
 }
+
+# Exact primitive JNI recording-library index binding, no strings or paths.
+-keep class com.vrec.app.ui.NativeRecordingLibraryIndex {
+    native <methods>;
+}

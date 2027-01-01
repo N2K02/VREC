@@ -114,8 +114,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class RecordingFilter { ALL, INCOMING, OUTGOING, VOIP, FAVORITES, SILENT }
-private enum class RecordingSort { NEWEST, OLDEST, LONGEST, LARGEST, NAME }
 private enum class TrashRequestKind { ONE, SELECTED, ALL }
 private data class TrashRequest(val kind: TrashRequestKind, val targets: List<Recording>)
 
@@ -150,10 +148,11 @@ fun RecordingsList() {
             if (cleaned > 0) RecordingStore.notifySaved()
         }
     }
-    var loadedRecordings by remember(context) { mutableStateOf<List<Recording>?>(null) }
+    var loadedIndex by remember(context) { mutableStateOf<RecordingLibraryIndex?>(null) }
     LaunchedEffect(context, tick, refresh, storeRevision) {
-        loadedRecordings = withContext(Dispatchers.IO) { RecordingStore.list(context) }
+        loadedIndex = withContext(Dispatchers.IO) { RecordingLibraryIndex(RecordingStore.list(context)) }
     }
+    val loadedRecordings = loadedIndex?.recordings
     val recordings = loadedRecordings.orEmpty()
     val transcripts = rememberTranscriptPreviews(recordings, rememberTranscriptTick())
     LaunchedEffect(loadedRecordings) {
@@ -298,10 +297,10 @@ fun RecordingsList() {
     var speed by rememberSaveable { mutableStateOf(1f) }
     val totalBytes = remember(loadedRecordings) { recordings.sumOf { it.sizeBytes } }
 
-    val visibleRecordings = remember(loadedRecordings, search, filter, sort, transcripts) {
+    val visibleRecordings = remember(loadedIndex, search, filter, sort, transcripts) {
         val q = search.trim()
-        recordings.filter { rec ->
-            val textMatch = q.isEmpty() || listOfNotNull(
+        loadedIndex?.visible(filter,sort) { rec ->
+            q.isEmpty() || listOfNotNull(
                 rec.peer, rec.phoneNumber, rec.contactName, rec.latestCallName,
                 rec.callNameHistory.joinToString(" "), rec.phoneNumbers.joinToString(" "), rec.countryCode, rec.simLabel, rec.carrier,
                 rec.notes, rec.sourceLabel,
@@ -309,25 +308,7 @@ fun RecordingsList() {
                 dateFmt.format(Date(rec.startedAt))
             ).any { it.contains(q, ignoreCase = true) } ||
                 (q.length >= 2 && transcripts[rec.file.name]?.searchable?.contains(q) == true)
-            textMatch && when (filter) {
-                RecordingFilter.ALL -> true
-                RecordingFilter.INCOMING ->
-                    RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.INCOMING
-                RecordingFilter.OUTGOING ->
-                    RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.OUTGOING
-                RecordingFilter.VOIP -> rec.direction == CallDirection.VOIP
-                RecordingFilter.FAVORITES -> rec.favorite
-                RecordingFilter.SILENT -> rec.silent
-            }
-        }.let { list ->
-            when (sort) {
-                RecordingSort.NEWEST -> list.sortedByDescending { it.startedAt }
-                RecordingSort.OLDEST -> list.sortedBy { it.startedAt }
-                RecordingSort.LONGEST -> list.sortedByDescending { it.durationMs }
-                RecordingSort.LARGEST -> list.sortedByDescending { it.sizeBytes }
-                RecordingSort.NAME -> list.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
-            }
-        }
+        } ?: emptyList()
     }
     val visiblePaths = remember(visibleRecordings) {
         visibleRecordings.mapTo(mutableSetOf()) { it.file.absolutePath }

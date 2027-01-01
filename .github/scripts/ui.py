@@ -105,13 +105,13 @@ def main():
     while True:
         hits = find(words)
         if hits:
-            if action == "tap":
-                tap(hits[-1])
+            if action in ("tap", "tap-first"):
+                tap(hits[0] if action == "tap-first" else hits[-1])
             return 0
         if time.time() > deadline:
             print(f"Not on screen: {words}\n" + "\n".join(filter(None, map(label, nodes()))), file=sys.stderr)
             return 1
-        if action == "tap":
+        if action in ("tap","tap-first"):
             width, height = map(int, re.findall(r"(\d+)x(\d+)", adb("shell", "wm size"))[-1])
             adb("shell", f"input swipe {width // 2} {height * 7 // 10} {width // 2} {height * 5 // 10} 400")
         time.sleep(1)

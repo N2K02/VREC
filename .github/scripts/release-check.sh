@@ -226,6 +226,14 @@ done
 ask() { # open a recording's details and ask for its transcript
   adb shell am force-stop "$PKG"; open_app
   ui tap "Recordings" 15 || fail "No Recordings"
+  logged "Recording library numeric index: Rust" 15 || fail "Signed recording library did not execute native numeric index"
+  if [ "$1" = "09:00" ]; then
+    # The first matching visible Incoming label is the filter chip above rows.
+    ui tap-first "Incoming" 15 || fail "No incoming filter chip"
+    logged "Recording library filter index: Rust" 15 || fail "Signed recording library did not execute native filter"
+    ui wait "09:00" 15 || fail "Incoming synthetic recording disappeared"
+    ui tap-first "All recordings" 15 || fail "No all-recordings filter chip"
+  fi
   ui tap "$1" 15 || fail "Recording $1 is not in the list"
   ui wait "Transcript" 15 || fail "No transcript section"
 }
