@@ -180,6 +180,16 @@ echo "::notice title=Manual start::A call found again after a restart was record
 adb shell "cat '$SAVED.json'" | grep '"direction":"INCOMING"' >/dev/null || fail "The recovered call has the wrong direction"
 alive "After the call"
 
+# Real minified app path: the recovered synthetic call includes metadata. The
+# Android document picker creates a local encrypted backup; assert backend
+# proof rather than only checking that the native ELF is present.
+ui tap "Settings" 20 || fail "No Settings for backup"
+ui tap "Backup & restore" 20 || fail "No encrypted backup page"
+ui tap "Create encrypted backup" 20 || fail "No backup create action"
+python3 "$HERE/backup_export_check.py" || fail "Signed encrypted backup failed"
+logged "Backup metadata preflight: Rust" 10 || fail "Signed backup did not run Rust metadata preflight"
+ui tap "Home" 20 || fail "No Home after local backup"
+
 # --- Transcripts ------------------------------------------------------------
 ui tap "Settings" 15 || fail "No Settings"
 ui tap "Transcripts" 15 || fail "No Transcripts page"

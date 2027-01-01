@@ -296,3 +296,4 @@ mod tests {
 }
 
 mod insight_rank;
+mod backup_metadata;

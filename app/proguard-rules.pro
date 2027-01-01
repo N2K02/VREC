@@ -30,3 +30,8 @@
 -keep class com.vrec.app.transcript.NativeInsightRanker {
     native <methods>;
 }
+
+# Exact local backup metadata structural preflight JNI binding.
+-keep class com.vrec.app.backup.NativeBackupMetadata {
+    native <methods>;
+}

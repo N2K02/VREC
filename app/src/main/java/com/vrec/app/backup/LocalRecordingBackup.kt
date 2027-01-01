@@ -183,30 +183,11 @@ internal object LocalRecordingBackup {
     private fun validateMetadata(bytes: ByteArray, length: Int) {
         // Android's JSONTokener descends recursively. Bound nesting before
         // parsing an otherwise small but adversarial authenticated sidecar.
-        var nesting = 0
-        var quoted = false
-        var escaped = false
-        for (offset in 0 until length) {
-            val value = bytes[offset].toInt().toChar()
-            if (quoted) {
-                if (escaped) escaped = false
-                else if (value == '\\') escaped = true
-                else if (value == '"') quoted = false
-            } else {
-                when (value) {
-                    '"' -> quoted = true
-                    '{', '[' -> if (++nesting > 32) throw IOException("Recording metadata is too deeply nested")
-                    '}', ']' -> if (--nesting < 0) throw IOException("Invalid recording metadata")
-                    ',', ':', '+', '-', '.', in '0'..'9',
-                    'e', 'E', 't', 'r', 'u', 'f', 'a', 'l', 's', 'n',
-                    ' ', '\t', '\r', '\n' -> Unit
-                    // JSONTokener also accepts comments and single-quoted
-                    // strings. Disallow those, so its nesting matches ours.
-                    else -> throw IOException("Invalid recording metadata")
-                }
-            }
+        when (NativeBackupMetadata.envelope(bytes,length)) {
+            NativeBackupMetadata.VALID -> Unit
+            NativeBackupMetadata.TOO_DEEP -> throw IOException("Recording metadata is too deeply nested")
+            else -> throw IOException("Invalid recording metadata")
         }
-        if (nesting != 0 || quoted) throw IOException("Invalid recording metadata")
         val parser = JSONTokener(String(bytes, 0, length, Charsets.UTF_8))
         if (parser.nextValue() !is JSONObject || parser.nextClean() != '\u0000')
             throw IOException("Invalid recording metadata")
