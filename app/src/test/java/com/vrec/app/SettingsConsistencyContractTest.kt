@@ -14,8 +14,9 @@ class SettingsConsistencyContractTest {
         assertTrue("Settings section missing", menu.isNotBlank())
         assertTrue(!menu.contains("Manage ADB recording"))
         val divider = menu.indexOf("HorizontalDivider()")
-        val update = menu.indexOf("headlineContent = { Text(SettingsDestination.UPDATES.title) }")
+        val update = menu.indexOf("title = SettingsDestination.UPDATES.title")
         assertTrue("Divider must separate settings and updates", divider >= 0 && update > divider)
+        assertTrue("Update footer opens the same destination", menu.contains("onClick = { onSectionChange(SettingsDestination.UPDATES) }"))
         assertTrue("Connection belongs before the update footer",
             menu.indexOf("SettingsDestination.CONNECTION") in 0 until divider)
         assertTrue("Unified Connection has a descriptive title and icon",
