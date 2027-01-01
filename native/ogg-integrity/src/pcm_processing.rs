@@ -224,3 +224,28 @@ mod tests {
         assert!(peak(&vec![0; MAX_BYTES+1], Encoding::Short).is_none());
     }
 }
+
+// A 72-window waveform is a sparse preview. Only report low sampled
+// amplitude if every window yielded usable PCM. Never infer a failed call.
+#[no_mangle]
+pub extern "system" fn Java_com_vrec_app_transcript_NativePcmProcessing_quietPreviewNative(
+    _env: *mut JNIEnv, _receiver: jobject, windows: jint, maximum: jfloat,
+) -> jint {
+    i32::from(quiet_preview(windows, maximum))
+}
+
+fn quiet_preview(windows: i32, maximum: f32) -> bool {
+    windows == 72 && (0.0..=0.001).contains(&maximum)
+}
+
+#[test]
+fn quiet_preview_requires_complete_valid_sample_coverage() {
+    for n in [-1, 0, 1, 71, 73, i32::MAX] {
+        assert!(!quiet_preview(n, 0.0));
+    }
+    for invalid_or_audible in [-0.1, f32::NAN, f32::INFINITY, 0.0011, 1.0] {
+        assert!(!quiet_preview(72, invalid_or_audible));
+    }
+    assert!(quiet_preview(72, 0.0));
+    assert!(quiet_preview(72, 0.001));
+}

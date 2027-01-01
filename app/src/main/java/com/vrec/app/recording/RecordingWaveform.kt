@@ -116,6 +116,7 @@ object RecordingWaveform {
             val info = MediaCodec.BufferInfo()
             val deadline = SystemClock.elapsedRealtime() + DEADLINE_MS
             var visited = 0
+            var measuredWindows = 0
             for (bar in 0 until BARS) {
                 if (SystemClock.elapsedRealtime() >= deadline) break
                 val positionUs = (durationUs / BARS) * bar
@@ -125,6 +126,7 @@ object RecordingWaveform {
                 // the decoder emits PCM. Feed/drain together rather than queuing
                 // only three packets and giving up with a flat zero preview.
                 var peak = 0f
+                var measured = false
                 var outputs = 0
                 var inputEnded = false
                 for (attempt in 0 until 24) {
@@ -161,6 +163,7 @@ object RecordingWaveform {
                                 NativePcmProcessing.peak(output, info.offset, info.size,
                                     encoding == AudioFormat.ENCODING_PCM_FLOAT) else null
                             if (nativePeak != null) {
+                                measured = measured || info.size >= (if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2)
                                 peak = max(peak, nativePeak)
                             } else {
                                 val data = output.duplicate().order(ByteOrder.LITTLE_ENDIAN)
@@ -189,6 +192,7 @@ object RecordingWaveform {
                         if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                     }
                 }
+                if (measured) measuredWindows++
                 peaks[bar] = peak.coerceIn(0f, 1f)
                 visited++
             }
@@ -197,6 +201,7 @@ object RecordingWaveform {
             if (visited == 0) return null
             for (bar in visited until BARS) peaks[bar] = peaks[visited - 1]
             val maxPeak = peaks.maxOrNull() ?: 0f
+            NativePcmProcessing.reportPreview(measuredWindows, maxPeak)
             if (maxPeak <= 0.001f) return null
             for (bar in peaks.indices) peaks[bar] = (peaks[bar] / maxPeak).coerceIn(0f, 1f)
             synchronized(cache) { cache.put(key, peaks.copyOf()) }

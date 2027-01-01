@@ -29,6 +29,18 @@ internal object NativePcmProcessing {
         tail: FloatArray, state: LongArray): FloatArray?
     private external fun peakNative(buffer: ByteBuffer, offset: Int, size: Int, code: Int): Float
 
+    private external fun quietPreviewNative(windows: Int, maximum: Float): Int
+
+    fun reportPreview(windows: Int, maximum: Float) {
+        if (!available) return
+        try {
+            if (quietPreviewNative(windows, maximum) == 1) {
+                Log.i("Waveform preview: all sampled windows near silent")
+            }
+        } catch (_: LinkageError) { }
+        catch (_: RuntimeException) { }
+    }
+
     private fun valid(buffer: ByteBuffer, offset: Int, size: Int): Boolean =
         available && buffer.isDirect && offset >= 0 && size in 0..MAX_BYTES &&
             offset <= buffer.limit() && size <= buffer.limit() - offset
