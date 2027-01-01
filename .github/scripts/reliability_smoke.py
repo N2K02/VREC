@@ -171,7 +171,7 @@ def quiet(pkg, out, name):
 
 
 def status_bar_contrast(raw, dark):
-    """Raw Android screencap pixels: real upper-left status clock, not player content."""
+    """Actual Android system clock contrast, allowing translucent gray glyphs."""
     import struct
     if len(raw) < 12:
         raise ValueError("missing raw screenshot")
@@ -179,20 +179,37 @@ def status_bar_contrast(raw, dark):
     header = len(raw) - width * height * 4
     if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
         raise ValueError("unexpected raw screenshot layout")
-    # Status-bar height on the emulator scales with density; this upper-left
-    # crop excludes the navigation/mini-player and nearly all app app-bar text.
-    levels = sorted(sum(raw[header + (y * width + x) * 4:header + (y * width + x) * 4 + 3]) // 3
+    # Android renders system glyphs with opacity; an accessible dark-gray
+    # clock is not supposed to be pure black. Measure relative luminance
+    # using WCAG contrast rather than requiring fixed RGB values.
+    def channel(value):
+        v = value / 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    lut = tuple(channel(i) for i in range(256))
+    def lum(offset):
+        r, g, b = raw[offset:offset+3]
+        if fmt == 5:  # BGRA_8888
+            r, b = b, r
+        return .2126 * lut[r] + .7152 * lut[g] + .0722 * lut[b]
+    levels = sorted(lum(header + (y * width + x) * 4)
                     for y in range(height // 25) for x in range(width // 5))
     background = levels[len(levels) // 2]
-    marks = sum(value >= 195 for value in levels) if dark else sum(value <= 65 for value in levels)
-    return (background <= 90 if dark else background >= 165) and marks >= max(25, width * height // 80000)
+    if dark:
+        marks = sum((v + .05) / (background + .05) >= 4.5 for v in levels)
+    else:
+        marks = sum((background + .05) / (v + .05) >= 4.5 for v in levels)
+    return (background <= .11 if dark else background >= .37) and marks >= max(25, width * height // 80000)
 
-def assert_status_bar_contrast(dark):
+
+
+def assert_status_bar_contrast(dark, out, name):
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         if status_bar_contrast(adb("exec-out", "screencap", binary=True), dark):
             return
         time.sleep(1)
+    pathlib.Path(out).mkdir(parents=True, exist_ok=True)
+    (pathlib.Path(out) / (name + "-contrast-failure.png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
     raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
 
 def appearance(pkg, out, name, labels):
@@ -202,12 +219,12 @@ def appearance(pkg, out, name, labels):
     try:
         adb("shell", "cmd", "uimode", "night", "no")
         time.sleep(3)
-        assert_status_bar_contrast(False)
+        assert_status_bar_contrast(False, out, name + "-light")
         capture(pkg, out, name.replace("-dark-large", "-light"), labels)
         adb("shell", "cmd", "uimode", "night", "yes")
         adb("shell", "settings", "put", "system", "font_scale", "1.3")
         time.sleep(4)
-        assert_status_bar_contrast(True)
+        assert_status_bar_contrast(True, out, name + "-dark")
         capture(pkg, out, name, labels)
     finally:
         if font == "null":
@@ -229,6 +246,8 @@ def self_test():
         return struct.pack("<IIII", width, height, 1, 0) + pixels
     assert status_bar_contrast(fixture(16, 245), True)
     assert status_bar_contrast(fixture(245, 16), False)
+    assert status_bar_contrast(fixture(249, 100), False)
+    assert not status_bar_contrast(fixture(249, 160), False)
     assert not status_bar_contrast(fixture(16, 16), True)
     assert not status_bar_contrast(fixture(245, 245), False)
     assert fits((0, 0, 10, 10), 10, 10)
