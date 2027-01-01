@@ -1,5 +1,13 @@
 package com.vrec.app.ui
 
+import dev.n2k02.theme.N2K02DashboardPanel
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsDivider
+
 import android.content.Intent
 import android.net.Uri
 import android.os.Process
@@ -34,42 +42,28 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
     val helperStatus by ExperimentalRecording.status.collectAsState()
     val setupFailed by LocalAdbMiddleware.lastSetupFailed.collectAsState()
     val setupMessage by LocalAdbMiddleware.message.collectAsState()
-    Column(modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        Card(
-            shape = RoundedCornerShape(28.dp),
-            colors = CardDefaults.cardColors(containerColor = if (ready)
-                MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
-        ) {
-            Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Icon(Icons.Rounded.SettingsInputAntenna, null, modifier = Modifier.size(30.dp),
-                        tint = MaterialTheme.colorScheme.primary)
-                    Column {
-                        Text("Shizuku status", style = MaterialTheme.typography.titleLarge)
-                        Text("Secure shell service", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-                StatusBadge(if (ready) "CONNECTED · SHELL READY" else "ACTION REQUIRED", ready)
-                Text(if (ready) "Authorized to use the running Shizuku service."
-                    else "Start a Shizuku server and approve VREC's Shizuku access.",
-                    style = MaterialTheme.typography.bodyMedium)
-            }
+    Column(modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
+            N2K02DashboardSectionHeader(
+                title = "Shizuku status",
+                subtitle = "Secure shell service",
+                icon = Icons.Rounded.SettingsInputAntenna,
+                tone = if (ready) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+            )
+            StatusBadge(if (ready) "CONNECTED · SHELL READY" else "ACTION REQUIRED", ready)
+            Text(if (ready) "Authorized to use the running Shizuku service."
+                else "Start a Shizuku server and approve VREC's Shizuku access.",
+                style = MaterialTheme.typography.bodyMedium)
         }
-        Card(shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("Connection diagnostics", style = MaterialTheme.typography.titleMedium)
-                DiagnosticRow("Server", if (connected) "ONLINE" else "OFFLINE", connected)
-                HorizontalDivider()
-                DiagnosticRow("Permission", if (allowed) "GRANTED" else "REQUIRED", allowed)
-                HorizontalDivider()
-                DiagnosticRow("Shell identity", if (ready) "UID 2000" else "NOT VERIFIED", ready)
-            }
+        N2K02SettingsGroup(title = "Connection diagnostics") {
+            DiagnosticRow("Server", if (connected) "ONLINE" else "OFFLINE", connected)
+            N2K02SettingsDivider()
+            DiagnosticRow("Permission", if (allowed) "GRANTED" else "REQUIRED", allowed)
+            N2K02SettingsDivider()
+            DiagnosticRow("Shell identity", if (ready) "UID 2000" else "NOT VERIFIED", ready)
         }
-        Card(shape = RoundedCornerShape(24.dp),
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
-            Column(Modifier.fillMaxWidth().padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Manage access", style = MaterialTheme.typography.titleMedium)
+        N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
+            Text("Manage access", style = MaterialTheme.typography.titleMedium)
                 if (!connected) {
                     Button(onClick = {
                         val intent = context.packageManager.getLaunchIntentForPackage("moe.shizuku.privileged.api")
@@ -111,25 +105,20 @@ fun ShizukuSettingsPage(modifier: Modifier = Modifier) {
                         modifier = Modifier.fillMaxWidth(),
                     ) { Text(if (recorderReady) "Repair recording helper" else "Start recording helper") }
                 }
-            }
         }
     }
 }
 
 @Composable
 private fun DiagnosticRow(label: String, badge: String, good: Boolean) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.weight(1f))
-        StatusBadge(badge, good)
-    }
+    N2K02SettingsRow(title = label, trailing = { StatusBadge(badge, good) })
 }
 
 @Composable
 private fun StatusBadge(label: String, good: Boolean) {
-    Surface(shape = RoundedCornerShape(50),
-        color = if (good) MaterialTheme.colorScheme.primaryContainer
-            else MaterialTheme.colorScheme.secondaryContainer) {
-        Text(label, modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-            style = MaterialTheme.typography.labelMedium)
-    }
+    N2K02DashboardStatusChip(
+        text = label,
+        tone = if (good) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+        compact = true,
+    )
 }

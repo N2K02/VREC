@@ -13,12 +13,19 @@ class SettingsConsistencyContractTest {
         val menu = source.substringAfter("if (section == null) {", "")
         assertTrue("Settings section missing", menu.isNotBlank())
         assertTrue(!menu.contains("Manage ADB recording"))
-        val divider = menu.indexOf("HorizontalDivider()")
+        val capture = menu.indexOf("N2K02SettingsGroup(title = \"Capture and playback\")")
+        val storage = menu.indexOf("N2K02SettingsGroup(title = \"Storage and access\")")
+        val app = menu.indexOf("N2K02SettingsGroup(title = \"App\")")
         val update = menu.indexOf("title = SettingsDestination.UPDATES.title")
-        assertTrue("Divider must separate settings and updates", divider >= 0 && update > divider)
+        assertTrue("Settings groups and separate update footer", capture >= 0 && capture < storage && storage < app && app < update)
+        assertTrue("Only inside groups, use inset dividers", menu.substring(capture, storage).contains("N2K02SettingsDivider()") &&
+            menu.substring(storage, app).contains("N2K02SettingsDivider()"))
         assertTrue("Update footer opens the same destination", menu.contains("onClick = { onSectionChange(SettingsDestination.UPDATES) }"))
         assertTrue("Connection belongs before the update footer",
-            menu.indexOf("SettingsDestination.CONNECTION") in 0 until divider)
+            menu.indexOf("SettingsDestination.CONNECTION") in storage until app)
+        for (destination in listOf("RECORDING", "FLOATING_CONTROLS", "VOIP", "TRANSCRIPTS"))
+            assertTrue(menu.indexOf("SettingsDestination.$destination") in capture until storage)
+        assertTrue(menu.indexOf("SettingsDestination.BACKUP") in storage until app)
         assertTrue("Unified Connection has a descriptive title and icon",
             source.contains("CONNECTION(\"Connection\"") && source.contains("Icons.Rounded.SettingsInputAntenna"))
         assertTrue("Shizuku settings must keep their own permission flow", source.contains("ShizukuSettingsPage()"))

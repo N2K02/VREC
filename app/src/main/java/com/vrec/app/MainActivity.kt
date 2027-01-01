@@ -15,6 +15,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Folder
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Storage
+import dev.n2k02.theme.N2K02DashboardMetric
 import dev.n2k02.theme.N2K02DashboardMetricGrid
 import dev.n2k02.theme.N2K02DashboardMetricItem
 import dev.n2k02.theme.N2K02DashboardSectionHeader
@@ -377,6 +378,8 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             VrecBrandHeader(
                 title = title,
@@ -389,8 +392,8 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
             val shellActive by AdbFallbackNotice.enhancedActive.collectAsState()
             val updateStatus by LiveUpdater.controller.status.collectAsState()
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.navigationBarsPadding()) {
@@ -402,7 +405,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                     )
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         tonalElevation = 0.dp,
                     ) {
                         listOf(
@@ -437,7 +440,11 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
             }
         },
     ) { padding ->
-        Surface(Modifier.fillMaxSize().padding(padding)) {
+        Surface(
+            Modifier.fillMaxSize().padding(padding),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
             when (screen) {
                 Screen.HOME -> HomeScreen(
                     onOpenRecordings = { navigateTo(Screen.RECORDINGS) },
@@ -467,7 +474,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
 /** mRadio-style header: one page icon/title on the left, app mark on the right. */
 @Composable
 private fun VrecBrandHeader(title: String, icon: ImageVector, onUp: (() -> Unit)?) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
         Row(
             modifier = Modifier.fillMaxWidth().statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -695,7 +702,6 @@ private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> U
                 subtitle = "Play, organize, and share saved calls",
                 icon = Icons.Rounded.Folder,
                 modifier = Modifier.padding(16.dp),
-                trailingAction = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
             )
             RecordingLibraryStatBadges(libraryStats)
         }
@@ -715,23 +721,29 @@ private fun RecordingLibraryStatBadges(result: Result<RecordingLibraryStats>?) {
         )
         return
     }
-    N2K02DashboardMetricGrid(
-        items = listOf(
-            N2K02DashboardMetricItem("Saved", stats.count.toString(), Icons.Rounded.Folder),
-            N2K02DashboardMetricItem(
-                if (stats.hasUnknownDuration) "Known time" else "Total time",
-                stats.durationLabel(), Icons.Rounded.AccessTime,
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        N2K02DashboardMetricGrid(
+            items = listOf(
+                N2K02DashboardMetricItem("Saved", stats.count.toString(), Icons.Rounded.Folder),
+                N2K02DashboardMetricItem(
+                    if (stats.hasUnknownDuration) "Known time" else "Total time",
+                    stats.durationLabel(), Icons.Rounded.AccessTime,
+                ),
             ),
-            N2K02DashboardMetricItem(
-                "Audio",
-                android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes),
-                Icons.Rounded.Storage,
-            ),
-        ),
-        modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-        preferredColumns = 3,
-        compact = true,
-    )
+            preferredColumns = 2,
+            compact = true,
+        )
+        N2K02DashboardMetric(
+            label = "Audio",
+            value = android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes),
+            icon = Icons.Rounded.Storage,
+            modifier = Modifier.fillMaxWidth(),
+            compact = true,
+        )
+    }
 }
 
 /** User choice, verified readiness, and actual recording state are distinct. */

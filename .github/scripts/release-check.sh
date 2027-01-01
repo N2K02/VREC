@@ -48,6 +48,7 @@ if [ ! -f "$APK" ]; then
   "$BT/apksigner" sign --ks "$WORK/check.jks" --ks-pass pass:checkcheck --out "$WORK/check.apk" app/build/outputs/apk/release/app-release-unsigned.apk
   APK="$WORK/check.apk"
 fi
+python3 -B scripts/test_verify_updater_native_apk.py
 python3 scripts/verify-rust-ogg-apk.py "$APK" --emulator
 python3 scripts/verify-adb-native-apk.py "$APK" arm64-v8a armeabi-v7a x86_64
 # Public stable APKs contain phone ABIs only. Build the exact trusted PR
@@ -112,6 +113,10 @@ put_prefs() { # name, xml lines
 put_prefs vrec_experimental_recorder "<string name=\"shell_daemon_token\">$TOKEN</string>"
 put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="auto_record" value="false" />'
 put_prefs vrec_connection '<string name="connection_backend">ADB</string>'
+# Disposable emulator only: reset synthetic cached update offers/check
+# cooldown after cold-start benchmark. Default stable channel is unchanged;
+# the normal onResume route now actually reads and validates the feed.
+put_prefs app_updater ''
 adb push app/src/main/assets/vrec-capture.jar /data/local/tmp/vrec-capture.jar >/dev/null
 adb shell "chown shell:shell /data/local/tmp/vrec-capture.jar; chmod 600 /data/local/tmp/vrec-capture.jar"
 # As user 2000 without restarting adbd: that would end everything it started, the helper included.
@@ -135,10 +140,27 @@ reliability appearance "$PKG" "$WORK/shots" dashboard-home-dark-large "Call reco
 # Open the real shared updater UI in the minified release without changing
 # update channels, authorizing a transfer, or installing any update.
 ui tap "Settings" 20 || fail "No Settings for shared updater smoke"
-reliability screen "$PKG" "$WORK/shots" dashboard-settings "Recording" "About & updates"
+reliability screen "$PKG" "$WORK/shots" dashboard-settings-grouped "Capture and playback" "Recording" "About & updates"
+reliability appearance "$PKG" "$WORK/shots" dashboard-settings-grouped-large "Capture and playback" "Recording"
+ui tap "Connection" 20 || fail "No Connection destination in grouped Settings"
+ui wait "Connection selection" 20 || fail "Connection did not open"
+reliability screen "$PKG" "$WORK/shots" connection-settings "Connection selection"
+ui tap "Navigate up" 20 || fail "No return to grouped Settings from Connection"
 ui tap "About & updates" 20 || fail "No shared updater page"
 ui wait "Experimental updates" 20 || fail "Shared updater page did not render"
 alive "Shared updater page open"
+# Real consumer metadata validation, never grant permissions, change channel
+# or download/install an update. Native execution is required, not just JNI presence.
+UPDATER_NATIVE=no
+for _ in $(seq 45); do
+  if adb logcat -d -s N2K02Updater | grep -E "Rust metadata (array|object) scan active" >/dev/null; then
+    UPDATER_NATIVE=yes
+    break
+  fi
+  sleep 1
+done
+[ "$UPDATER_NATIVE" = yes ] || fail "The minified shared updater did not execute the Rust metadata scanner"
+echo "::notice title=Rust updater metadata::Native scan active in real VREC consumer"
 shot updater-page
 ui tap "Home" 20 || fail "No Home after shared updater check"
 echo "::notice title=Shared updater::Minified app updater page rendered"
@@ -189,6 +211,7 @@ alive "After the call"
 # proof rather than only checking that the native ELF is present.
 ui tap "Settings" 20 || fail "No Settings for backup"
 ui tap "Backup & restore" 20 || fail "No encrypted backup page"
+reliability screen "$PKG" "$WORK/shots" backup-settings "Create encrypted backup" "Restore from backup"
 ui tap "Create encrypted backup" 20 || fail "No backup create action"
 python3 "$HERE/backup_export_check.py" || fail "Signed encrypted backup failed"
 logged "Backup metadata preflight: Rust" 10 || fail "Signed backup did not run Rust metadata preflight"

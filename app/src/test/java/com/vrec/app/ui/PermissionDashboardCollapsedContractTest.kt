@@ -12,7 +12,7 @@ class PermissionDashboardCollapsedContractTest {
     @Test fun initiallyCollapsedHeaderReportsOnlyRequiredAccess() {
         val ui = read("app/src/main/java/com/vrec/app/ui/PermissionDashboardCard.kt")
         assertTrue(ui.contains("var expanded by remember { androidx.compose.runtime.mutableStateOf(false) }"))
-        assertTrue(ui.contains("Modifier.fillMaxWidth().clickable { expanded = !expanded }"))
+        assertTrue(ui.contains("Modifier.heightIn(min = 48.dp).clickable { expanded = !expanded }"))
         assertTrue(ui.contains("val requiredReady = required.all { it.second }"))
         assertTrue(ui.contains("if (expanded) {"))
         assertTrue(ui.contains("Expand Android permissions"))
@@ -23,7 +23,8 @@ class PermissionDashboardCollapsedContractTest {
         val ui = read("app/src/main/java/com/vrec/app/ui/PermissionDashboardCard.kt")
         val details = ui.substringAfter("if (expanded) {")
         assertTrue(details.contains("Optional features"))
-        assertTrue(details.contains("items.chunked(2)"))
+        assertTrue(details.contains("items.chunked(permissionColumns)"))
+        assertTrue(ui.contains("LocalDensity.current.fontScale >= 1.3f"))
         assertTrue(details.contains("tryGrant(label)"))
         assertTrue(details.contains("Recording helper"))
     }

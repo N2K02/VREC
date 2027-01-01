@@ -1,5 +1,8 @@
 package com.vrec.app.ui
 
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardStatusChip
+
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.foundation.layout.Arrangement
@@ -83,7 +86,6 @@ fun AdbDashboard(
     // The detached helper can keep recording without an active ADB transport.
     // Readiness is based on helper health and the armed recording state.
     val allReady = healthy && recordingOn && !busy
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
 
     Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
         // Single compact status header; no nested full-size dashboard tiles.
@@ -95,7 +97,7 @@ fun AdbDashboard(
             Icon(
                 if (allReady) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
                 contentDescription = if (allReady) "System ready" else "System needs attention",
-                tint = if (allReady) Color(0xFF43A66A) else MaterialTheme.colorScheme.primary,
+                tint = if (allReady) N2K02DashboardTone.GOOD.uiAccent else MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(22.dp),
             )
             Column(Modifier.weight(1f)) {
@@ -205,56 +207,35 @@ fun AdbDashboard(
 
 @Composable
 private fun Stat(label: String, value: String) {
-    val accent = when (label) {
+    val tone = when (label) {
         "Connection" -> when (value) {
-            "Connected" -> Color(0xFF43A66A)
-            "Detached" -> Color(0xFFE2B448)
-            else -> Color(0xFFCF5454)
+            "Connected" -> N2K02DashboardTone.GOOD
+            "Detached" -> N2K02DashboardTone.WARN
+            else -> N2K02DashboardTone.ERROR
         }
         "Recording" -> when (value) {
-            "Armed" -> Color(0xFF43A66A)
-            "Waiting" -> Color(0xFFE2B448)
-            else -> Color(0xFF929AA5)
+            "Armed" -> N2K02DashboardTone.GOOD
+            "Waiting" -> N2K02DashboardTone.WARN
+            else -> N2K02DashboardTone.NEUTRAL
         }
         "Recovery" -> when (value) {
-            "Wi-Fi" -> Color(0xFF43A66A)
-            "Computer" -> Color(0xFF4BA6DD)
-            "Automatic" -> Color(0xFFB27DDA)
-            else -> Color(0xFF929AA5)
+            "Wi-Fi", "Computer", "Automatic" -> N2K02DashboardTone.INFO
+            else -> N2K02DashboardTone.NEUTRAL
         }
-        else -> if (value == "2000") Color(0xFFB27DDA) else Color(0xFFCF5454)
+        else -> if (value == "2000") N2K02DashboardTone.GOOD else N2K02DashboardTone.NEUTRAL
     }
-    Surface(
+    N2K02DashboardStatusChip(
+        text = "$label: $value",
+        tone = tone,
+        compact = true,
         modifier = Modifier.semantics(mergeDescendants = true) {
             contentDescription = "$label: $value"
         },
-        shape = RoundedCornerShape(50),
-        color = accent.copy(alpha = 0.09f),
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.34f)),
-    ) {
-        Row(
-            Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            Icon(
-                imageVector = when (label) {
-                    "Connection" -> Icons.Rounded.Link
-                    "Recording" -> Icons.Rounded.Mic
-                    "Recovery" -> Icons.Rounded.Refresh
-                    else -> Icons.Rounded.Security
-                },
-                tint = accent,
-                contentDescription = null,
-                modifier = Modifier.size(15.dp),
-            )
-            Text(
-                "$label: $value",
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = accent,
-                maxLines = 1,
-            )
-        }
-    }
+        icon = when (label) {
+            "Connection" -> Icons.Rounded.Link
+            "Recording" -> Icons.Rounded.Mic
+            "Recovery" -> Icons.Rounded.Refresh
+            else -> Icons.Rounded.Security
+        },
+    )
 }

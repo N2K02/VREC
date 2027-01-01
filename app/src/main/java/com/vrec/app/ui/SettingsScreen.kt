@@ -21,6 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Surface
 import dev.n2k02.theme.N2K02DashboardPanel
 import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02SettingsGroup
+import dev.n2k02.theme.N2K02SettingsRow
+import dev.n2k02.theme.N2K02SettingsDivider
+import dev.n2k02.theme.N2K02SettingsToggleRow
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.rememberCoroutineScope
@@ -131,51 +135,48 @@ internal fun SettingsScreen(
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (section == null) {
-            listOf(
-                SettingsDestination.RECORDING, SettingsDestination.FLOATING_CONTROLS,
-                SettingsDestination.VOIP, SettingsDestination.TRANSCRIPTS, SettingsDestination.BACKUP, SettingsDestination.CONNECTION,
-            ).forEach { destination ->
-                Surface(
-                    onClick = { onSectionChange(destination) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(24.dp),
-                    color = HomePanelStyle.color(),
-                    border = HomePanelStyle.border(),
-                ) {
-                    N2K02DashboardSectionHeader(
+            N2K02SettingsGroup(title = "Capture and playback") {
+                listOf(
+                    SettingsDestination.RECORDING, SettingsDestination.FLOATING_CONTROLS,
+                    SettingsDestination.VOIP, SettingsDestination.TRANSCRIPTS,
+                ).forEachIndexed { index, destination ->
+                    if (index > 0) N2K02SettingsDivider()
+                    N2K02SettingsRow(
                         title = destination.title,
                         subtitle = destination.subtitle,
                         icon = destination.icon,
-                        compact = true,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                        trailingAction = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
+                        onClick = { onSectionChange(destination) },
                     )
                 }
             }
-            HorizontalDivider()
-            Surface(
-                onClick = { onSectionChange(SettingsDestination.UPDATES) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
-                color = HomePanelStyle.color(),
-                border = HomePanelStyle.border(),
-            ) {
-                N2K02DashboardSectionHeader(
+            N2K02SettingsGroup(title = "Storage and access") {
+                listOf(SettingsDestination.BACKUP, SettingsDestination.CONNECTION)
+                    .forEachIndexed { index, destination ->
+                        if (index > 0) N2K02SettingsDivider()
+                        N2K02SettingsRow(
+                            title = destination.title,
+                            subtitle = destination.subtitle,
+                            icon = destination.icon,
+                            onClick = { onSectionChange(destination) },
+                        )
+                    }
+            }
+            N2K02SettingsGroup(title = "App") {
+                N2K02SettingsRow(
                     title = SettingsDestination.UPDATES.title,
                     subtitle = if (updateStatus.hasPendingUpdate()) "A new update is available"
                         else SettingsDestination.UPDATES.subtitle,
                     icon = SettingsDestination.UPDATES.icon,
-                    compact = true,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                    trailingAction = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
+                    onClick = { onSectionChange(SettingsDestination.UPDATES) },
+                    trailing = { dev.n2k02.updater.N2K02UpdateBadge(updateStatus) },
                 )
             }
         } else {
         if (section == SettingsDestination.RECORDING) {
-            RecordingSettingsCard("Recording behavior", Icons.Rounded.Tune) {
+            N2K02SettingsGroup(title = "Recording behavior") {
                 ToggleRow("Record calls automatically", "Start recording as soon as a call connects.", autoRecord) {
                     autoRecord = it
                     putBool(Prefs.AUTO_RECORD, it)
@@ -184,7 +185,7 @@ internal fun SettingsScreen(
                             com.vrec.app.Log.w("Recording mode update was not confirmed by shell")
                     }
                 }
-                HorizontalDivider()
+                N2K02SettingsDivider()
                 ToggleRow(
                     "Discard silent recordings",
                     "If capture is silent, delete the recording instead of keeping it.",
@@ -508,7 +509,7 @@ private fun VrecAdbOptions(accessibilityEnabled: Boolean, onOpenAccessibility: (
 
 @Composable
 private fun SettingCard(title: String, content: @Composable () -> Unit) {
-    N2K02DashboardPanel {
+    N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
         Text(title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
         content()
     }
@@ -516,16 +517,12 @@ private fun SettingCard(title: String, content: @Composable () -> Unit) {
 
 @Composable
 private fun ToggleRow(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clickable { onChange(!checked) },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, onCheckedChange = onChange)
-    }
+    N2K02SettingsToggleRow(
+        title = title,
+        subtitle = subtitle,
+        checked = checked,
+        onCheckedChange = onChange,
+    )
 }
 
 @Composable
@@ -535,7 +532,7 @@ private fun RecordingSettingsCard(
     action: @Composable (() -> Unit)? = null,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    N2K02DashboardPanel {
+    N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
         N2K02DashboardSectionHeader(title = title, icon = icon, compact = true)
         // Keep long actions outside the header; they remain readable on narrow screens.
         action?.invoke()

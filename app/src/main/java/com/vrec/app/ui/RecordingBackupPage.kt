@@ -1,5 +1,9 @@
 package com.vrec.app.ui
 
+import dev.n2k02.theme.N2K02DashboardPanel
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+
 import android.app.Activity
 import android.content.Intent
 import android.net.Uri
@@ -109,13 +113,16 @@ internal fun RecordingBackupPage() {
         if (result.resultCode == Activity.RESULT_OK) restoreUri = result.data?.data
     }
 
-    Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        N2K02DashboardPanel(modifier = Modifier.fillMaxWidth()) {
         Text(
             "Protect saved recordings and their details with a passphrase. VREC does not upload the backup. " +
                 "Keep the passphrase safe: it cannot be recovered.",
             style = MaterialTheme.typography.bodyMedium,
         )
-        Button(onClick = { message = null; showExportPassword = true }, enabled = !busy && pendingExport == null) {
+        Button(onClick = { message = null; showExportPassword = true }, enabled = !busy && pendingExport == null,
+            modifier = Modifier.fillMaxWidth()) {
             Text("Create encrypted backup")
         }
         OutlinedButton(
@@ -125,12 +132,14 @@ internal fun RecordingBackupPage() {
                 catch (_: Exception) { message = "Android could not open the local file picker." }
             },
             enabled = !busy && pendingExport == null,
+            modifier = Modifier.fillMaxWidth(),
         ) { Text("Restore from backup") }
         if (busy) {
             LinearProgressIndicator(Modifier.fillMaxWidth())
             Text("Working with your backup. Keep this page open.")
         }
         message?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+        }
     }
 
     if (showExportPassword) {

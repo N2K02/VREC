@@ -1,5 +1,8 @@
 package com.vrec.app.experimental.adb
 
+import dev.n2k02.theme.N2K02SettingsToggleRow
+import androidx.compose.foundation.BorderStroke
+
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
@@ -27,9 +30,10 @@ internal fun ConnectionResilienceCard(adb: AdbCore?, resumeTick: Int, enabled: B
         shield = ConnectionResilience.shield(app)
     }
     Card(
-        shape = RoundedCornerShape(28.dp),
+        shape = RoundedCornerShape(24.dp),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)
+        modifier = Modifier.fillMaxWidth()
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text("Keep Shizuku running", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
@@ -87,11 +91,11 @@ internal fun ConnectionResilienceCard(adb: AdbCore?, resumeTick: Int, enabled: B
 
 @Composable
 private fun ResilienceToggle(title: String, subtitle: String, checked: Boolean, enabled: Boolean, change: (Boolean) -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = MaterialTheme.typography.bodyLarge)
-            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = change)
-    }
+    N2K02SettingsToggleRow(
+        title = title,
+        subtitle = subtitle,
+        checked = checked,
+        enabled = enabled,
+        onCheckedChange = change,
+    )
 }
