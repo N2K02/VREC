@@ -1,8 +1,8 @@
 ## Experimental
 
-- Improved: Speech transcription converts and resamples decoded audio with less managed memory allocation.
-- Improved: Recording details calculate waveform peaks using the new native audio processing.
-- Changed: Release notes now describe only the changes in the new APK.
+- Added: A diagnostic can flag near-silence in the sampled parts of a recording preview.
+- Improved: The check requires decoded audio from all 72 preview windows, so missing windows alone cannot trigger a warning.
+- Changed: The diagnostic records a short status without names, recording metadata or audio samples.
 
 ## Stable
 
