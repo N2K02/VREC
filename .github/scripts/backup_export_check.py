@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Signed emulator's ordinary local backup entry point; synthetic fixture only."""
+import re
 import sys
 import time
 import ui
@@ -13,6 +14,20 @@ def password_fields(found):
                    and n.get("class") == "android.widget.EditText"
                    and n.get("enabled") != "false"],
                   key=lambda n: int(n.get("bounds").split(",")[1].split("]")[0]))
+
+def fresh_field(found, index, focused=False):
+    fields=password_fields(found)
+    if len(fields)!=2:
+        return None
+    field=fields[index]
+    return field if not focused or field.get("focused")=="true" else None
+
+def choose_location(found):
+    return next((n for n in ui.matching(found,"Choose location")
+                 if n.get("enabled")!="false"),None)
+
+def keyboard_shown(dump):
+    return re.search(r"\bmInputShown=true\b",dump) is not None
 
 def document_save(found):
     return next((n for n in found if n.get("package") in DOCS and
@@ -36,20 +51,40 @@ def self_test():
     assert password_fields([fake,field])==[field]
     assert document_save([wrong,doc]) is doc
     assert document_save([wrong]) is None
+    # The keyboard resizes the dialog; reacquire the second field from a new
+    # tree, never reuse its earlier bounds or accept focus on a different node.
+    first=ET.fromstring('<node package="com.vrec.app" class="android.widget.EditText" bounds="[0,20][400,70]" focused="true"/>')
+    moved=ET.fromstring('<node package="com.vrec.app" class="android.widget.EditText" bounds="[0,90][400,140]" focused="false"/>')
+    assert fresh_field([moved,first],1) is moved
+    assert fresh_field([moved,first],1,True) is None
+    assert fresh_field([first],0) is None
+    moved.set("focused","true")
+    assert fresh_field([first,moved],1,True) is moved
+    assert keyboard_shown("mInputShown=true") and not keyboard_shown("mInputShown=false")
 
 def main():
     self_test()
     if "--self-test" in sys.argv: return
     assert ui.adb("shell","getprop","ro.kernel.qemu").strip()=="1", "Synthetic backup test requires emulator"
     # Called after actual synthetic SIM recording was saved, settings page open.
-    fields=wait_for(lambda ns: (fs if len(fs:=password_fields(ns))==2 else None))
-    for field in fields:
+    # Keyboard appearance changes dialog bounds. Obtain a fresh node after
+    # each layout and verify the selected edit field actually holds focus
+    # before typing. Never tap a saved coordinate from the previous layout.
+    for index in range(2):
+        field=wait_for(lambda ns: fresh_field(ns,index))
         ui.tap(field)
+        wait_for(lambda ns: fresh_field(ns,index,focused=True),15)
         ui.adb("shell","input","text",FIXTURE)
-    # Dismiss keyboard if still covering the dialog button. Back to hide IME,
-    # not back from an already-hidden dialog.
-    button=wait_for(lambda ns: next((n for n in ui.matching(ns,"Choose location")
-                                    if n.get("enabled")!="false"),None),15)
+    # Prefer the currently visible enabled action; if the IME obscures it,
+    # only send Back when the dialog is still present and Android confirms
+    # that the input method is shown.
+    found=ui.nodes()
+    button=choose_location(found)
+    if button is None and len(password_fields(found))==2 and keyboard_shown(
+        ui.adb("shell","dumpsys","input_method")
+    ):
+        ui.adb("shell","input","keyevent","KEYCODE_BACK")
+    button=wait_for(choose_location,20)
     ui.tap(button)
     ui.tap(wait_for(document_save,40))
     wait_for(lambda ns: next((n for n in ns if n.get("package")==PKG and
