@@ -6,8 +6,8 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
-REVIEWED_UPDATER = "0.1.0-exp-f5b2db900457"
-UPDATER_SHA256 = "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4"
+REVIEWED_UPDATER = "0.1.0-exp-11a68d0c2f74"
+UPDATER_SHA256 = "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698"
 
 def supported_updater_version(version):
     return version == REVIEWED_UPDATER or (
@@ -41,7 +41,7 @@ class PublicReleaseContract(unittest.TestCase):
     def test_exact_experimental_public_adapter_pin_only(self):
         for version in (REVIEWED_UPDATER, "0.1.34", "0.1.54"):
             self.assertTrue(supported_updater_version(version))
-        for version in ("0.1.0-exp-80a6fbed752f", "0.1.0-exp-c34ddeea1260", "0.1.0-exp-a75ac468a5bf", "0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
+        for version in ("0.1.0-exp-f5b2db900457", "0.1.0-exp-80a6fbed752f", "0.1.0-exp-c34ddeea1260", "0.1.0-exp-a75ac468a5bf", "0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
             self.assertFalse(supported_updater_version(version))
 
     def test_stable_has_one_automatic_trigger(self):

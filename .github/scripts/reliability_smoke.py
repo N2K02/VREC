@@ -10,6 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import ui as vrec_ui
+from update_hero_contract import assert_neutral_update_hero, self_test as verify_update_hero_fixture
 
 
 def adb(*args, binary=False):
@@ -226,6 +227,8 @@ def appearance(pkg, out, name, labels):
         time.sleep(4)
         assert_status_bar_contrast(True, out, name + "-dark")
         capture(pkg, out, name, labels)
+        if name == "updater-page-dark-large":
+            assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), app_nodes(pkg))
     finally:
         if font == "null":
             adb("shell", "settings", "delete", "system", "font_scale")
@@ -236,6 +239,7 @@ def appearance(pkg, out, name, labels):
 
 
 def self_test():
+    verify_update_hero_fixture()
     def fixture(bg, ink):
         width, height = 300, 500
         pixels = bytearray(bytes((bg,bg,bg,255)) * (width * height))

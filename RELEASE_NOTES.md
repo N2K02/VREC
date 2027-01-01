@@ -1,8 +1,8 @@
 ## Experimental
 
-- Improved: Ordinary controls use Android's system accent while dark app surfaces stay neutral.
-- Fixed: System bar icons remain readable when switching light and dark mode.
-- Improved: The shared update page displays concise release changes.
+- Changed: Update status cards use neutral backgrounds instead of colored fills.
+- Improved: Compact status icons identify available, completed and failed updates.
+- Improved: Update error details and current-version messages use readable neutral surfaces.
 
 ## Stable
 

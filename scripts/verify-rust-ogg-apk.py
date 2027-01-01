@@ -11,7 +11,7 @@ CORE_LIBRARY = "libn2k02_network_jni.so"
 UPDATER_LIBRARY = "libn2k02_updater_metadata.so"
 # Reviewed immutable shared Updater build 53158240376, tested with
 # signed R8 4 KiB/16 KiB consumers. Digests are from the exact post-package
-# reviewed AAR f5b2db900457 (artifact 18409442562), not raw Cargo output.
+# reviewed AAR 11a68d0c2f74 (artifact 18412783461), not raw Cargo output.
 UPDATER_DIGESTS = {
     "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
     "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
