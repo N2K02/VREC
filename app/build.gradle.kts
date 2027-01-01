@@ -119,14 +119,14 @@ dependencies {
 }
 
 // Exact reviewed shared dashboard release; no automatic version selection.
-val themeVersion = "0.1.0-exp-8e62557f2b5e"
+val themeVersion = "0.1.0-exp-bbf520932885"
 configurations.configureEach {
     resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
-    resolutionStrategy.force("dev.n2k02:updater:0.1.0-exp-80a6fbed752f")
+    resolutionStrategy.force("dev.n2k02:updater:0.1.0-exp-f5b2db900457")
 }
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-80a6fbed752f") { version { strictly("0.1.0-exp-80a6fbed752f") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-f5b2db900457") { version { strictly("0.1.0-exp-f5b2db900457") } }
     implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     // Explicitly anchor the same updater runtime dependency on all app classpaths.
     implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
@@ -188,7 +188,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-80a6fbed752f", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
+        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-f5b2db900457", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -253,7 +253,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This one reviewed immutable updater is admitted only with the checksum gate below.
-            if (version == "0.1.0-exp-80a6fbed752f") return@forEach
+            if (version == "0.1.0-exp-f5b2db900457") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -297,14 +297,14 @@ val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdate
     group = "verification"
     description = "Require the reviewed immutable updater AAR and exact NetworkCore dependency edge"
     doLast {
-        val updaterVersion = "0.1.0-exp-80a6fbed752f"
+        val updaterVersion = "0.1.0-exp-f5b2db900457"
         val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
         val artifact = configurations.detachedConfiguration(
             dependencies.create("dev.n2k02:updater:$updaterVersion@aar")
         ).apply { isTransitive = false }.singleFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(digest == "04d7b9a984d327cf83e65a51c2598720efcfa4bae8dd1a4099fff578cde06fdc") {
+        check(digest == "c0e408f754269ff56a32f541b53ec6b8178c3f95a1398bb4c5550e55590b6fa4") {
             "Shared updater experimental AAR checksum mismatch"
         }
         ZipFile(artifact).use { aar ->
@@ -362,7 +362,7 @@ val verifyDashboardThemeArtifact = tasks.register("verifyDashboardThemeArtifact"
         ).apply { isTransitive = false }.singleFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(digest == "75527b5f2e38dcea91fc9bb488ff1ae804a4cbf4864c128f920ca1780a99060f") {
+        check(digest == "dcb9757972cdc9c35683446157456371b9269a3ceb307e1c4f830e2b3878b812") {
             "Shared dashboard Theme AAR checksum mismatch"
         }
         println("Verified exact dashboard Theme AAR, sha256=$digest")

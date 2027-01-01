@@ -9,13 +9,13 @@ ABI = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 LIBRARY = "libvrec_ogg_integrity.so"
 CORE_LIBRARY = "libn2k02_network_jni.so"
 UPDATER_LIBRARY = "libn2k02_updater_metadata.so"
-# Reviewed immutable shared Updater build 53122400372, tested with
+# Reviewed immutable shared Updater build 53158240376, tested with
 # signed R8 4 KiB/16 KiB consumers. Digests are from the exact post-package
-# reviewed AAR 80a6fbed752f (artifact 18394537546), not raw Cargo output.
+# reviewed AAR f5b2db900457 (artifact 18409442562), not raw Cargo output.
 UPDATER_DIGESTS = {
-    "arm64-v8a": "f4ea522cc30c3f0ea7b02f937baacb98defc62678fef0fb8066ac4fbd315d70f",
-    "armeabi-v7a": "5d44945b21ceeae546846829d7c7043f41fd305ae3b2de81f60ad2ce526ad17a",
-    "x86_64": "ace52fbd385332fba2ad0014321e02635ac820d97ac846a5151f3c69e1c82ce4",
+    "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
+    "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
+    "x86_64": "10cdb3996e607055c446813022ac005771dfc52da4fa0f96d7038fc9de67e851",
 }
 
 

@@ -11,7 +11,7 @@ fun VrecTheme(
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit,
 ) {
-    N2K02Theme {
+    N2K02Theme(darkTheme = darkTheme, dynamicColor = dynamicColor) {
         N2K02DashboardTheme(coolDarkPalette = true, content = content)
     }
 }

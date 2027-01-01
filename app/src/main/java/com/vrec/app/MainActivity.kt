@@ -1,5 +1,9 @@
 package com.vrec.app
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowInsetsControllerCompat
+
 import android.Manifest
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -144,6 +148,14 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             VrecTheme {
+                val lightStatus = MaterialTheme.colorScheme.background.luminance() > 0.179f
+                val lightNavigation = MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.179f
+                SideEffect {
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightStatus
+                        isAppearanceLightNavigationBars = lightNavigation
+                    }
+                }
                 App(openAdbSetup = openAdbSetup, onAdbSetupHandled = { openAdbSetup = false })
             }
         }

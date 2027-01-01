@@ -170,14 +170,44 @@ def quiet(pkg, out, name):
 
 
 
+def status_bar_contrast(raw, dark):
+    """Raw Android screencap pixels: real upper-left status clock, not player content."""
+    import struct
+    if len(raw) < 12:
+        raise ValueError("missing raw screenshot")
+    width, height, fmt = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
+        raise ValueError("unexpected raw screenshot layout")
+    # Status-bar height on the emulator scales with density; this upper-left
+    # crop excludes the navigation/mini-player and nearly all app app-bar text.
+    levels = sorted(sum(raw[header + (y * width + x) * 4:header + (y * width + x) * 4 + 3]) // 3
+                    for y in range(height // 25) for x in range(width // 5))
+    background = levels[len(levels) // 2]
+    marks = sum(value >= 195 for value in levels) if dark else sum(value <= 65 for value in levels)
+    return (background <= 90 if dark else background >= 165) and marks >= max(25, width * height // 80000)
+
+def assert_status_bar_contrast(dark):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if status_bar_contrast(adb("exec-out", "screencap", binary=True), dark):
+            return
+        time.sleep(1)
+    raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
+
 def appearance(pkg, out, name, labels):
     # The CI emulator is dedicated to this test. Restore its settings even on failure.
     font = adb("shell", "settings", "get", "system", "font_scale").strip()
     night = adb("shell", "settings", "get", "secure", "ui_night_mode").strip()
     try:
+        adb("shell", "cmd", "uimode", "night", "no")
+        time.sleep(3)
+        assert_status_bar_contrast(False)
+        capture(pkg, out, name.replace("-dark-large", "-light"), labels)
         adb("shell", "cmd", "uimode", "night", "yes")
         adb("shell", "settings", "put", "system", "font_scale", "1.3")
         time.sleep(4)
+        assert_status_bar_contrast(True)
         capture(pkg, out, name, labels)
     finally:
         if font == "null":
@@ -189,6 +219,18 @@ def appearance(pkg, out, name, labels):
 
 
 def self_test():
+    def fixture(bg, ink):
+        width, height = 300, 500
+        pixels = bytearray(bytes((bg,bg,bg,255)) * (width * height))
+        for y in range(3, 13):
+            for x in range(3, 23):
+                start = (y * width + x) * 4
+                pixels[start:start+4] = bytes((ink,ink,ink,255))
+        return struct.pack("<IIII", width, height, 1, 0) + pixels
+    assert status_bar_contrast(fixture(16, 245), True)
+    assert status_bar_contrast(fixture(245, 16), False)
+    assert not status_bar_contrast(fixture(16, 16), True)
+    assert not status_bar_contrast(fixture(245, 245), False)
     assert fits((0, 0, 10, 10), 10, 10)
     assert not fits((0, 0, 11, 10), 10, 10)
     assert number(r"TOTAL PSS:\s*(\d+)", "TOTAL PSS: 123 TOTAL RSS: 9") == 123
