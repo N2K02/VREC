@@ -22,11 +22,24 @@ internal data class RecordingLibraryStats(
     }
 
     companion object {
-        fun from(recordings: List<Recording>): RecordingLibraryStats = RecordingLibraryStats(
-            count = recordings.size,
-            durationMs = recordings.sumOf { it.durationMs.coerceAtLeast(0L) },
-            audioBytes = recordings.sumOf { it.sizeBytes.coerceAtLeast(0L) },
-            hasUnknownDuration = recordings.any { it.durationMs <= 0L },
-        )
+        fun from(recordings: List<Recording>, preferNative: Boolean = true): RecordingLibraryStats {
+            if (preferNative) NativeRecordingInventory.summarize(recordings)?.let { return it }
+            // Fallback is also one bounded-memory pass; bad/huge metadata must
+            // never turn a displayed duration or byte total negative.
+            var duration = 0L
+            var bytes = 0L
+            var unknown = false
+            recordings.forEach { recording ->
+                duration = addNonnegativeSaturated(duration, recording.durationMs)
+                bytes = addNonnegativeSaturated(bytes, recording.sizeBytes)
+                unknown = unknown || recording.durationMs <= 0L
+            }
+            return RecordingLibraryStats(recordings.size, duration, bytes, unknown)
+        }
+
+        private fun addNonnegativeSaturated(total: Long, raw: Long): Long {
+            val value = raw.coerceAtLeast(0L)
+            return if (value > Long.MAX_VALUE - total) Long.MAX_VALUE else total + value
+        }
     }
 }

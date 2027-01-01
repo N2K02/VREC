@@ -54,6 +54,12 @@ def verify_archive(apk, expected, library):
         abi = i.filename.split("/")[1]
         data = apk.read(i)
         verify_elf(data, abi)
+        if library == LIBRARY:
+            for symbol in (
+                b"Java_com_vrec_app_recording_NativeRecordingInventory_summarizeNative",
+                b"Java_com_vrec_app_recording_NativeRecordingInventory_retentionNative",
+            ):
+                assert symbol in data, f"{abi}: missing recording inventory JNI export"
         if library == UPDATER_LIBRARY:
             assert hashlib.sha256(data).hexdigest() == UPDATER_DIGESTS[abi], f"{abi}: updater JNI differs from reviewed AAR"
             assert b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan" in data, f"{abi}: missing updater metadata JNI export"

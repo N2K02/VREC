@@ -205,6 +205,9 @@ SIZE=$(adb shell stat -c %s "$SAVED" | tr -d '\r')
 echo "::notice title=Manual start::A call found again after a restart was recorded: $(basename "$SAVED"), $SIZE bytes"
 adb shell "cat '$SAVED.json'" | grep '"direction":"INCOMING"' >/dev/null || fail "The recovered call has the wrong direction"
 alive "After the call"
+open_app
+ui wait "Call recording" 20 || fail "Home did not return after the synthetic call"
+logged "Recording inventory summary: Rust" 15 || fail "The real Home inventory did not execute the native summary"
 
 # Real minified app path: the recovered synthetic call includes metadata. The
 # Android document picker creates a local encrypted backup; assert backend
@@ -374,6 +377,50 @@ finished "$MIXED" || fail "The transcript never finished after the language chan
 transcript "$MIXED" > "$WORK/language.json"
 python3 "$HERE/transcript_check.py" --one-language fr "$WORK/language.json" || problem "The language changed halfway and the transcript is not in one language"
 [ "$PROBLEMS" = 0 ] || fail "$PROBLEMS transcript safety checks failed"
+
+# --- Numeric inventory retention: disposable synthetic files only ----------
+# Exercise the existing opt-in policy through the real Recordings entry point.
+# A stale non-favorite moves with its sidecar; a stale favorite and a recent
+# recording remain. No new retention setting or delete authority is added.
+[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ] || fail "Retention fixture requires emulator"
+adb shell am force-stop "$PKG"
+NOW_S=$(adb shell date +%s | tr -d '\r')
+[[ "$NOW_S" =~ ^[0-9]+$ ]] || fail "Could not read emulator clock"
+OLD_MS=$(((NOW_S - 45 * 86400) * 1000))
+RECENT_MS=$(((NOW_S - 2 * 86400) * 1000))
+ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=0.15 -ar 48000 -ac 1 -c:a libopus "$WORK/retention-fixture.ogg"
+retention_fixture() {
+  local file="$1" started="$2" favorite="$3"
+  printf '{"startedAt":%s,"favorite":%s,"durationMs":150,"direction":"UNKNOWN"}' "$started" "$favorite" > "$WORK/retention.json"
+  adb push "$WORK/retention-fixture.ogg" "$REC/$file" >/dev/null
+  adb push "$WORK/retention.json" "$REC/$file.json" >/dev/null
+  adb shell "chown $OWNER:ext_data_rw $REC/$file $REC/$file.json; chmod 660 $REC/$file $REC/$file.json"
+}
+retention_fixture inventory-old.ogg "$OLD_MS" false
+retention_fixture inventory-favorite.ogg "$OLD_MS" true
+retention_fixture inventory-recent.ogg "$RECENT_MS" false
+open_app
+ui tap "Recordings" 20 || fail "No Recordings for default retention"
+ui wait "4 saved" 30 || fail "Synthetic retention library did not load"
+adb shell "test -f $REC/inventory-old.ogg" || fail "Default Never moved a synthetic recording"
+
+# Existing preference, set only on the disposable emulator. Reuse the normal
+# Recordings/cleanup path; do not call a special test-only native entry point.
+adb shell am force-stop "$PKG"
+put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="auto_record" value="false" /><int name="saved_retention_days" value="30" />'
+open_app
+ui tap "Recordings" 20 || fail "No Recordings for opted-in retention"
+logged "Recording retention candidates: Rust" 20 || fail "Real retention did not execute Rust advisory candidates"
+for _ in $(seq 30); do
+  adb shell "test -f $REC/.trash/inventory-old.ogg && test -f $REC/.trash/inventory-old.ogg.json" && break
+  sleep 1
+done
+adb shell "test -f $REC/.trash/inventory-old.ogg && test -f $REC/.trash/inventory-old.ogg.json && test ! -e $REC/inventory-old.ogg" || fail "Old non-favorite did not move with metadata"
+adb shell "test -f $REC/inventory-favorite.ogg && test -f $REC/inventory-favorite.ogg.json && test -f $REC/inventory-recent.ogg && test -f $REC/inventory-recent.ogg.json" || fail "Favorite or recent recording was not preserved"
+echo "::notice title=Rust inventory retention::Default Never protected old files; opted-in retention moved stale non-favorite and preserved favorite/recent"
+adb shell am force-stop "$PKG"
+put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="auto_record" value="false" />'
+open_app
 
 MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ && !seen {print $3; seen=1}' || true)
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"

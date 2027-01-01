@@ -40,3 +40,9 @@
 -keep class com.vrec.app.ui.NativeRecordingLibraryIndex {
     native <methods>;
 }
+
+
+// Exact primitive-only recording inventory and advisory retention JNI names.
+-keep class com.vrec.app.recording.NativeRecordingInventory {
+    native <methods>;
+}
