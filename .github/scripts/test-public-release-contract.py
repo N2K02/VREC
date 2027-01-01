@@ -16,6 +16,13 @@ def supported_updater_version(version):
     )
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_emulator_validation_is_manual_only(self):
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn('  workflow_dispatch:', validation)
+        self.assertIn("  emulator:\n    # Real-device verification is preferred; opt in to emulator runtime testing manually.\n    if: github.event_name == 'workflow_dispatch'", validation)
+        self.assertIn('testDebugUnitTest', validation)
+        self.assertIn('android-emulator-runner', validation)
+
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             source = p.read_text()

@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [main, experimental/incall-unified-detection]
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
 permissions:
   contents: read
   packages: read
@@ -79,6 +80,8 @@ jobs:
             grep -E -A 3 ': Error:' "$report" || true
           fi
   emulator:
+    # Real-device verification is preferred; opt in to emulator runtime testing manually.
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 75
     env:
