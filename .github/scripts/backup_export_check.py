@@ -70,9 +70,43 @@ def keyboard_shown(dump):
     return re.search(r"\bmInputShown=true\b",dump) is not None
 
 def document_save(found):
-    return next((n for n in found if n.get("package") in DOCS and
-                 (n.get("text") or n.get("content-desc") or "").lower() == "save"
-                 and n.get("enabled") != "false"), None)
+    # Ignore text descendants of a disabled picker button and any overlay.
+    # The Android launcher occasionally ANRs on a loaded CI emulator; the
+    # generic ui.nodes() clears its Wait dialog before returning a fresh tree.
+    if any("isn't responding" in (n.get("text") or "") for n in found):
+        return None
+    return next((n for n in found if n.get("package") in DOCS
+                 and n.get("clickable") == "true" and n.get("enabled") == "true"
+                 and any((c.get("text") or c.get("content-desc") or "").lower() == "save"
+                         for c in n.iter("node"))), None)
+
+def picker_returned(found):
+    return any(n.get("package")==PKG for n in found) and not any(
+        n.get("package") in DOCS for n in found) and not any(
+        "isn't responding" in (n.get("text") or "") for n in found)
+
+def picker_outcome(found):
+    if picker_returned(found):
+        return ("app", None)
+    button=document_save(found)
+    return ("picker", button) if button is not None else None
+
+def save_document():
+    # If an external ANR swallowed the Save tap, do not wait for an export
+    # which never started. Retry only after the same real, enabled document
+    # picker Save control is visible in a fresh tree, never if VREC returned.
+    for attempt in range(3):
+        state, button=wait_for(picker_outcome,40)
+        if state=="app":
+            return
+        ui.tap(button)
+        try:
+            wait_for(lambda ns: True if picker_returned(ns) else None,20)
+            return
+        except AssertionError:
+            if attempt==2:
+                raise AssertionError("Android document picker did not return to VREC")
+    raise AssertionError("Android document picker did not return to VREC")
 
 def wait_for(find, timeout=45):
     deadline=time.monotonic()+timeout
@@ -86,11 +120,20 @@ def self_test():
     import xml.etree.ElementTree as ET
     field=ET.fromstring('<node package="com.vrec.app" class="android.widget.EditText" bounds="[0,100][400,150]"/>')
     fake=ET.fromstring('<node package="com.example.fake" class="android.widget.EditText" bounds="[0,1][400,99]"/>')
-    doc=ET.fromstring('<node package="com.google.android.documentsui" text="SAVE"/>')
+    doc=ET.fromstring('<node package="com.google.android.documentsui" text="SAVE" enabled="true" clickable="true"/>')
     wrong=ET.fromstring('<node package="com.example.fake" text="Save"/>')
     assert password_fields([fake,field])==[field]
     assert document_save([wrong,doc]) is doc
     assert document_save([wrong]) is None
+    blocked=ET.fromstring('<node package="android" text="Pixel Launcher isn&apos;t responding"/>')
+    disabled_doc=ET.fromstring('<node package="com.google.android.documentsui" enabled="false" clickable="true"><node text="SAVE" enabled="true"/></node>')
+    assert document_save([disabled_doc]) is None
+    assert document_save([doc,blocked]) is None
+    assert picker_outcome([doc]) == ("picker",doc)
+    assert picker_outcome([doc,blocked]) is None
+    assert picker_outcome([field]) == ("app",None)
+    assert not picker_returned([doc,field])
+
     # The keyboard resizes the dialog; reacquire the second field from a new
     # tree, never reuse its earlier bounds or accept focus on a different node.
     first=ET.fromstring('<node package="com.vrec.app" class="android.widget.EditText" bounds="[0,20][400,70]" focused="true"/>')
@@ -117,6 +160,22 @@ def self_test():
     from unittest.mock import patch
     with patch.object(ui,"nodes",return_value=[doc]):
         assert wait_for(document_save,1) is doc
+    def fake_wait(find,timeout=45):
+        # First Save is swallowed by the unrelated launcher ANR; second fresh
+        # enabled picker Save succeeds. Never re-send after app return.
+        if find is picker_outcome:
+            return ("picker",doc)
+        if fake_wait.calls == 0:
+            fake_wait.calls += 1
+            raise AssertionError("fixture mimics swallowed Save")
+        return True
+    fake_wait.calls=0
+    with patch(__name__+".wait_for",side_effect=fake_wait), patch.object(ui,"tap") as tapped:
+        save_document()
+        assert tapped.call_count == 2
+    with patch(__name__+".wait_for",return_value=("app",None)), patch.object(ui,"tap") as tapped:
+        save_document()
+        assert tapped.call_count == 0
 
 def main():
     self_test()
@@ -149,7 +208,8 @@ def main():
             ui.adb("shell","input","keyevent","KEYCODE_BACK")
         button=wait_for(choose_location,15)
     ui.tap(button)
-    ui.tap(wait_for(document_save,40))
+    wait_for(document_save,40)
+    save_document()
     wait_for(lambda ns: next((n for n in ns if n.get("package")==PKG and
                              "Encrypted backup saved" in (n.get("text") or "")),None),60)
     print("PASS: signed VREC created encrypted local backup using real Android picker")
