@@ -42,7 +42,7 @@
 }
 
 
-// Exact primitive-only recording inventory and advisory retention JNI names.
+# Exact primitive-only recording inventory and advisory retention JNI names.
 -keep class com.vrec.app.recording.NativeRecordingInventory {
     native <methods>;
 }
