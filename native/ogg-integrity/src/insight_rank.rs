@@ -9,16 +9,22 @@ const MAX_SUMMARY: usize = 3;
 
 fn similar(a: &[i32], b: &[i32]) -> bool {
     if a.is_empty() || b.is_empty() { return false; }
+    // Strictly greater than 70%; the bounded integer counts cannot overflow.
+    let required = a.len().min(b.len()) * 7 / 10 + 1;
     let (mut i, mut j, mut common) = (0, 0, 0);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
             std::cmp::Ordering::Less => i += 1,
             std::cmp::Ordering::Greater => j += 1,
-            std::cmp::Ordering::Equal => { common += 1; i += 1; j += 1; }
+            std::cmp::Ordering::Equal => {
+                common += 1;
+                if common == required { return true; }
+                i += 1;
+                j += 1;
+            }
         }
     }
-    // Exactly the strict >70% overlap on bounded integer counts.
-    common * 10 > a.len().min(b.len()) * 7
+    false
 }
 
 pub fn rank(offsets: &[i32], terms: &[i32], scores: &[f64]) -> Option<([i32; MAX_SUMMARY], usize)> {
@@ -96,6 +102,37 @@ pub unsafe extern "system" fn Java_com_vrec_app_transcript_NativeInsightRanker_r
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn previous_similar(a: &[i32], b: &[i32]) -> bool {
+        if a.is_empty() || b.is_empty() { return false; }
+        let (mut i, mut j, mut common) = (0, 0, 0);
+        while i < a.len() && j < b.len() {
+            match a[i].cmp(&b[j]) {
+                std::cmp::Ordering::Less => i += 1,
+                std::cmp::Ordering::Greater => j += 1,
+                std::cmp::Ordering::Equal => { common += 1; i += 1; j += 1; }
+            }
+        }
+        // Exactly the strict >70% overlap on bounded integer counts.
+        common * 10 > a.len().min(b.len()) * 7
+    }
+    #[test]
+    fn early_overlap_matches_full_intersection() {
+        let rows: Vec<Vec<i32>> = (0u32..256).map(|mask| {
+            (0..8).filter(|&i| mask & (1u32 << i) != 0).collect()
+        }).collect();
+        for a in &rows {
+            for b in &rows {
+                assert_eq!(similar(a,b), previous_similar(a,b));
+            }
+        }
+        let a: Vec<i32> = (0..MAX_TERMS as i32).collect();
+        for n in [1, 10, 99, 100, 1024, MAX_TERMS] {
+            let b = &a[..n];
+            assert_eq!(similar(&a,b), previous_similar(&a,b));
+            let c: Vec<i32> = (0..n as i32).map(|i| i*2).collect();
+            assert_eq!(similar(b,&c), previous_similar(b,&c));
+        }
+    }
     #[test]
     fn score_ties_and_exact_overlap_boundary() {
         // 70% overlap is accepted; >70% rejected. Higher score first, ties chronological.

@@ -1,8 +1,8 @@
 ## Experimental
 
-- Improved: Rust recording library derives oldest-first order from the existing timestamp ranking instead of sorting twice.
-- Improved: Recording filters validate duplicate indices with a bounded bitset instead of a separate heap allocation.
-- Added: Regression coverage for tied timestamps, extreme values and maximum-size recording libraries.
+- Improved: Native transcript ranking stops comparing words once the duplicate threshold is reached.
+- Improved: Preserve strict overlap boundaries and the existing summary selection.
+- Added: Exhaustive small-set and large-set overlap parity tests.
 
 ## Stable
 
