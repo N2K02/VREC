@@ -18,13 +18,27 @@ fn rankings(keys:&[i64],out:&mut [i32])->Option<()>{
     if keys.len()%FIELDS!=0{return None;}
     let n=keys.len()/FIELDS;
     if n>MAX_ROWS||out.len()!=n*ORDERS{return None;}
-    for (kind,order) in out.chunks_mut(n.max(1)).enumerate(){
-        let col=match kind{0|1=>0,2=>1,3=>2,_=>return None};
+    if n==0{return Some(());}
+    let (newest,rest)=out.split_at_mut(n);
+    let (oldest,rest)=rest.split_at_mut(n);
+    for (col,order) in core::iter::once((0,&mut *newest)).chain(rest.chunks_mut(n).enumerate().map(|(i,o)|(i+1,o))){
         for (i,slot) in order.iter_mut().enumerate(){*slot=i as i32;}
         order.sort_unstable_by(|&a,&b|{
             let ka=keys[a as usize*FIELDS+col];let kb=keys[b as usize*FIELDS+col];
-            (if kind==1{ka.cmp(&kb)}else{kb.cmp(&ka)}).then(a.cmp(&b))
+            kb.cmp(&ka).then(a.cmp(&b))
         });
+    }
+    // Oldest is the reverse sequence of timestamp groups, not a reverse
+    // of individual IDs: equal timestamps must retain original input order.
+    let mut end=n;
+    let mut written=0;
+    while end>0{
+        let stamp=keys[newest[end-1] as usize*FIELDS];
+        let mut start=end-1;
+        while start>0&&keys[newest[start-1] as usize*FIELDS]==stamp{start-=1;}
+        oldest[written..written+end-start].copy_from_slice(&newest[start..end]);
+        written+=end-start;
+        end=start;
     }
     Some(())
 }
@@ -34,13 +48,16 @@ fn filter(order:&[i32],flags:&[i32],required:i32,out:&mut[i32])->Option<usize>{
     if n>MAX_ROWS||flags.len()!=n||out.len()!=n||
         (required!=0&&(![1,2,4,8,16].contains(&required)))||
         flags.iter().any(|&f|f<0||f&MASK!=f){return None;}
-    let mut seen=zeroed(n,false)?;
+    // Fixed 2 KiB bitset instead of one heap byte per candidate.
+    let mut seen=[0u64;MAX_ROWS/64];
     let mut used=0;
     for &id in order{
         let i=usize::try_from(id).ok()?;
-        let mark=seen.get_mut(i)?;
-        if *mark{return None;}
-        *mark=true;
+        if i>=n{return None;}
+        let bit=1u64<<(i%64);
+        let word=&mut seen[i/64];
+        if *word&bit!=0{return None;}
+        *word|=bit;
         if required==0||flags[i]&required!=0{
             out[used]=id;used+=1;
         }
@@ -95,6 +112,63 @@ pub unsafe extern "system" fn Java_com_vrec_app_ui_NativeRecordingLibraryIndex_f
 #[cfg(test)]
 mod tests{
     use super::*;
+    // Prior four-sort reference: compare every result, including stable ties.
+    fn reference_rankings(keys:&[i64],out:&mut [i32])->Option<()>{
+        if keys.len()%FIELDS!=0{return None;}
+        let n=keys.len()/FIELDS;
+        if n>MAX_ROWS||out.len()!=n*ORDERS{return None;}
+        for (kind,order) in out.chunks_mut(n.max(1)).enumerate(){
+            let col=match kind{0|1=>0,2=>1,3=>2,_=>return None};
+            for (i,slot) in order.iter_mut().enumerate(){*slot=i as i32;}
+            order.sort_unstable_by(|&a,&b|{
+                let ka=keys[a as usize*FIELDS+col];let kb=keys[b as usize*FIELDS+col];
+                (if kind==1{ka.cmp(&kb)}else{kb.cmp(&ka)}).then(a.cmp(&b))
+            });
+        }
+        Some(())
+    }
+    #[test]
+    fn grouped_timestamp_order_matches_four_sorts(){
+        let mut seed=91u64;
+        for n in [0,1,2,3,63,64,65,127,128,255,1024,MAX_ROWS]{
+            for mode in 0..6{
+                let mut keys=Vec::with_capacity(n*FIELDS);
+                for i in 0..n{
+                    seed=seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    let timestamp=match mode{
+                        0=>0,1=>i as i64,2=>-(i as i64),
+                        3=>if i%2==0{i64::MIN}else{i64::MAX},
+                        4=>(seed%19) as i64,_=>seed as i64
+                    };
+                    keys.extend([timestamp,(seed%31) as i64,(seed>>32) as i64]);
+                }
+                let mut actual=vec![0;n*ORDERS];
+                let mut expected=actual.clone();
+                assert_eq!(rankings(&keys,&mut actual),reference_rankings(&keys,&mut expected));
+                assert_eq!(actual,expected,"n={n} mode={mode}");
+            }
+        }
+    }
+    #[test]
+    fn bitset_checks_boundaries_and_preserves_exact_filter_order(){
+        for n in [0,1,63,64,65,127,128,MAX_ROWS]{
+            let order:Vec<i32>=(0..n as i32).rev().collect();
+            let flags:Vec<i32>=(0..n).map(|i|(i%32) as i32).collect();
+            for required in [0,1,2,4,8,16]{
+                let expected:Vec<i32>=order.iter().copied().filter(|&i|required==0||flags[i as usize]&required!=0).collect();
+                let mut out=vec![-1;n];
+                assert_eq!(filter(&order,&flags,required,&mut out),Some(expected.len()));
+                assert_eq!(&out[..expected.len()],expected.as_slice());
+                assert!(out[expected.len()..].iter().all(|&v|v==-1));
+            }
+            if n>1{
+                let mut duplicate=order.clone();duplicate[n-1]=duplicate[0];
+                assert_eq!(filter(&duplicate,&flags,0,&mut vec![0;n]),None);
+                let mut invalid=order.clone();invalid[n-1]=n as i32;
+                assert_eq!(filter(&invalid,&flags,0,&mut vec![0;n]),None);
+            }
+        }
+    }
     #[test]
     fn exact_stable_order_with_extrema(){
         let keys=[i64::MIN,4,7,i64::MAX,4,6,i64::MAX,0,7];

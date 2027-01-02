@@ -1,10 +1,8 @@
 ## Experimental
 
-- Improved: Updated verified Rust networking and manual-only updater, removing obsolete update metadata native code.
-- Improved: Rust PCM16 waveform peak measurement reduces integer magnitudes and normalizes only once, preserving exact preview values.
-- Changed: Update status cards use neutral backgrounds instead of colored fills.
-- Improved: Compact status icons identify available, completed and failed updates.
-- Improved: Update error details and current-version messages use readable neutral surfaces.
+- Improved: Rust recording library derives oldest-first order from the existing timestamp ranking instead of sorting twice.
+- Improved: Recording filters validate duplicate indices with a bounded bitset instead of a separate heap allocation.
+- Added: Regression coverage for tied timestamps, extreme values and maximum-size recording libraries.
 
 ## Stable
 
