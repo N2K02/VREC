@@ -1,6 +1,5 @@
 """Fail closed if a shipped Rust ABI is missing, wrong or not 16 KiB compatible."""
 import argparse
-import hashlib
 import pathlib
 import struct
 import zipfile
@@ -9,15 +8,6 @@ ABI = {"arm64-v8a": (2, 183), "armeabi-v7a": (1, 40), "x86_64": (2, 62)}
 LIBRARY = "libvrec_ogg_integrity.so"
 CORE_LIBRARY = "libn2k02_network_jni.so"
 UPDATER_LIBRARY = "libn2k02_updater_metadata.so"
-# Reviewed immutable shared Updater build 53158240376, tested with
-# signed R8 4 KiB/16 KiB consumers. Digests are from the exact post-package
-# reviewed AAR 11a68d0c2f74 (artifact 18412783461), not raw Cargo output.
-UPDATER_DIGESTS = {
-    "arm64-v8a": "c36f6c7b27c771ecf52e4418f913fa42b726d9462ab12c4d60e8b520d5273ae4",
-    "armeabi-v7a": "da8e8b097656ed2711d6db0cdd0df410c850d4890fb869cf7359e7ee9b2b6ccf",
-    "x86_64": "10cdb3996e607055c446813022ac005771dfc52da4fa0f96d7038fc9de67e851",
-}
-
 
 def verify_elf(data, abi):
     elf_class, machine = ABI[abi]
@@ -62,11 +52,12 @@ def verify_archive(apk, expected, library):
                 b"Java_com_vrec_app_transcript_NativePcmProcessing_peakNative",
             ):
                 assert symbol in data, f"{abi}: missing app-owned Rust JNI export"
-        if library == UPDATER_LIBRARY:
-            assert hashlib.sha256(data).hexdigest() == UPDATER_DIGESTS[abi], f"{abi}: updater JNI differs from reviewed AAR"
-            assert b"Java_dev_n2k02_updater_NativeMetadataScanner_nativeScan" in data, f"{abi}: missing updater metadata JNI export"
         print(f"{abi}: {library} ELF 16 KiB alignment verified; native bytes={i.file_size}, compressed={i.compress_size}")
     return sum(i.compress_size for i in entries)
+
+
+def require_manual_updater(apk):
+    assert not any(name.endswith("/" + UPDATER_LIBRARY) for name in apk.namelist()), "Retired updater metadata JNI present"
 
 
 def main():
@@ -78,8 +69,8 @@ def main():
     with zipfile.ZipFile(args.apk) as apk:
         ogg = verify_archive(apk, expected, LIBRARY)
         core = verify_archive(apk, expected, CORE_LIBRARY)
-        updater = verify_archive(apk, expected, UPDATER_LIBRARY)
-        print(f"APK bytes={args.apk.stat().st_size}, Rust library compressed bytes={ogg}, NetworkCore compressed bytes={core}, Updater compressed bytes={updater}")
+        require_manual_updater(apk)
+        print(f"APK bytes={args.apk.stat().st_size}, Rust library compressed bytes={ogg}, NetworkCore compressed bytes={core}, retired updater metadata JNI absent")
 
 
 if __name__ == "__main__":
