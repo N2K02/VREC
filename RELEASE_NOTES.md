@@ -1,5 +1,7 @@
 ## Experimental
 
+- Improved: Rust PCM16 waveform peak measurement reduces integer magnitudes and normalizes only once, preserving exact preview values.
+
 - Changed: Update status cards use neutral backgrounds instead of colored fills.
 - Improved: Compact status icons identify available, completed and failed updates.
 - Improved: Update error details and current-version messages use readable neutral surfaces.

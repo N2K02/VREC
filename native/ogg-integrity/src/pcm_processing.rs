@@ -110,11 +110,25 @@ fn peak(bytes: &[u8], encoding: Encoding) -> Option<f32> {
     let width = encoding.width();
     let samples = bytes.len() / width;
     let step = (samples / 256).max(1);
-    let mut result = 0.0f32;
-    for sample in bytes.chunks_exact(width).step_by(step) {
-        result = result.max(encoding.sample(sample)?.abs().min(1.0));
+    match encoding {
+        Encoding::Short => {
+            // PCM16 magnitudes are exactly representable in f32. Reduce
+            // in integer space, including -32768, then normalize once.
+            let mut result = 0u16;
+            for sample in bytes.chunks_exact(2).step_by(step) {
+                let value = i16::from_le_bytes([sample[0], sample[1]]);
+                result = result.max(value.unsigned_abs());
+            }
+            Some(result as f32 / 32768.0)
+        }
+        Encoding::Float => {
+            let mut result = 0.0f32;
+            for sample in bytes.chunks_exact(width).step_by(step) {
+                result = result.max(encoding.sample(sample)?.abs().min(1.0));
+            }
+            Some(result)
+        }
     }
-    Some(result)
 }
 
 /// SAFETY: JVM provides valid JNI environment and synchronous direct buffer.
@@ -188,6 +202,36 @@ pub unsafe extern "system" fn Java_com_vrec_app_transcript_NativePcmProcessing_p
 mod tests {
     use super::*;
     fn pcm(values: &[i16]) -> Vec<u8> { values.iter().flat_map(|x| x.to_le_bytes()).collect() }
+    fn peak_reference(bytes: &[u8], encoding: Encoding) -> Option<f32> {
+        if bytes.len() > MAX_BYTES { return None; }
+        let width = encoding.width();
+        let samples = bytes.len() / width;
+        let step = (samples / 256).max(1);
+    let mut result = 0.0f32;
+    for sample in bytes.chunks_exact(width).step_by(step) {
+        result = result.max(encoding.sample(sample)?.abs().min(1.0));
+    }
+    Some(result)
+    }
+    #[test]
+    fn integer_pcm_peak_matches_float_reference_exactly() {
+        for value in i16::MIN..=i16::MAX {
+            let bytes=value.to_le_bytes();
+            assert_eq!(peak(&bytes, Encoding::Short).map(f32::to_bits),
+                peak_reference(&bytes, Encoding::Short).map(f32::to_bits));
+        }
+        let mut seed=31u32;
+        for n in [0,1,2,3,255,256,257,511,512,513,1024,4097,MAX_BYTES-1,MAX_BYTES] {
+            let bytes:Vec<u8>=(0..n).map(|_|{
+                seed=seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                (seed>>24) as u8
+            }).collect();
+            assert_eq!(peak(&bytes, Encoding::Short).map(f32::to_bits),
+                peak_reference(&bytes, Encoding::Short).map(f32::to_bits));
+            assert_eq!(peak(&bytes, Encoding::Float).map(f32::to_bits),
+                peak_reference(&bytes, Encoding::Float).map(f32::to_bits));
+        }
+    }
     #[test]
     fn stereo_exact_and_silence() {
         let b = resample(&pcm(&[32767, -32768, 16384, 16384, 0, 0, 123]), Encoding::Short,
