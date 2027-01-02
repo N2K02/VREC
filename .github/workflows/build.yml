@@ -1,4 +1,4 @@
-name: Build VREC APK
+name: Build APK
 
 on:
   push:
@@ -116,7 +116,7 @@ jobs:
             echo "### Install"
             echo "Download the APK below and install it on your phone."
             echo
-            echo "_Built from ${BUILD_COMMIT::7}_"
+            printf '_Built from `%s`_\n' "${BUILD_COMMIT::7}"
           } > release-notes.md
           cat release-notes.md
 

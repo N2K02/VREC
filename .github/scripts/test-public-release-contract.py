@@ -145,6 +145,12 @@ class PublicReleaseContract(unittest.TestCase):
         self.assertIn('python3 .github/scripts/release_notes.py "$channel"', build)
         self.assertNotIn("git log --no-merges", build)
 
+    def test_installer_build_commit_metadata(self):
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("printf '_Built from `%s`_\\n' \"${BUILD_COMMIT::7}\"", build)
+        self.assertTrue(build.startswith("name: Build APK\n"))
+        self.assertNotIn('echo "_Built from ${BUILD_COMMIT::7}', build)
+
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]
         publishers = [t for t in workflows if '--notes-file release-notes.md' in t or 'body_path: release-notes.md' in t]
