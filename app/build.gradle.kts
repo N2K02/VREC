@@ -46,7 +46,6 @@ android {
     // The library ships stripped, verified JNI bytes; do not re-strip them.
     packaging.jniLibs.keepDebugSymbols += "**/libadb_frame_scan.so"
     packaging.jniLibs.keepDebugSymbols += "**/libn2k02_network_jni.so"
-    packaging.jniLibs.keepDebugSymbols += "**/libn2k02_updater_metadata.so"
 
     buildFeatures {
         buildConfig = true
@@ -122,14 +121,14 @@ dependencies {
 val themeVersion = "0.1.0-exp-bbf520932885"
 configurations.configureEach {
     resolutionStrategy.force("dev.n2k02:theme:$themeVersion")
-    resolutionStrategy.force("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74")
+    resolutionStrategy.force("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331")
 }
 dependencies {
     implementation("dev.n2k02:theme:$themeVersion") { version { strictly(themeVersion) } }
-    implementation("dev.n2k02:updater:0.1.0-exp-11a68d0c2f74") { version { strictly("0.1.0-exp-11a68d0c2f74") } }
+    implementation("dev.n2k02:updater:0.1.0-exp-3de2e7f2c331") { version { strictly("0.1.0-exp-3de2e7f2c331") } }
     implementation("dev.n2k02:adb-core:0.1.0-exp-9caa17b8470c")
     // Explicitly anchor the same updater runtime dependency on all app classpaths.
-    implementation("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e")
+    implementation("dev.n2k02:networkcore:0.1.0-exp-504f687a4a62")
 }
 
 
@@ -188,7 +187,7 @@ val verifyComposeMaterial3RuntimeAbi = tasks.register("verifyComposeMaterial3Run
     description = "Fail the build if Material 3's compile and runtime versions diverge"
     doLast {
         val expected = "1.6.0-alpha03"
-        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-11a68d0c2f74", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-0da0bf8b156e")
+        val sharedPins = mapOf("theme" to themeVersion, "updater" to "0.1.0-exp-3de2e7f2c331", "adb-core" to "0.1.0-exp-9caa17b8470c", "networkcore" to "0.1.0-exp-504f687a4a62")
         listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath").forEach { configurationName ->
             val resolvedModules = configurations.getByName(configurationName)
                 .incoming.resolutionResult.allComponents
@@ -253,7 +252,7 @@ val verifySharedUpdaterVersion = tasks.register("verifySharedUpdaterVersion") {
         updaterDependencies.forEach { dependency ->
             val version = dependency.version ?: error("dev.n2k02:updater must have a pinned version >= 0.1.19")
             // This one reviewed immutable updater is admitted only with the checksum gate below.
-            if (version == "0.1.0-exp-11a68d0c2f74") return@forEach
+            if (version == "0.1.0-exp-3de2e7f2c331") return@forEach
             val segments = version.split('.').map { it.toIntOrNull() }
             check(segments.size >= 3 && segments.all { it != null }) {
                 "dev.n2k02:updater:$version is not a pinned numeric release version."
@@ -292,24 +291,24 @@ tasks.matching { it.name == "preBuild" || it.name == "check" }.configureEach {
     dependsOn(verifyAdbCoreArtifact)
 }
 
-// Independently read back the reviewed staged/signed/R8 tested Rust metadata publication.
+// Independently read back the reviewed staged/signed/R8 tested manual updater publication.
 val verifyExperimentalUpdaterArtifact = tasks.register("verifyExperimentalUpdaterArtifact") {
     group = "verification"
     description = "Require the reviewed immutable updater AAR and exact NetworkCore dependency edge"
     doLast {
-        val updaterVersion = "0.1.0-exp-11a68d0c2f74"
-        val networkCoreVersion = "0.1.0-exp-0da0bf8b156e"
+        val updaterVersion = "0.1.0-exp-3de2e7f2c331"
+        val networkCoreVersion = "0.1.0-exp-504f687a4a62"
         val artifact = configurations.detachedConfiguration(
             dependencies.create("dev.n2k02:updater:$updaterVersion@aar")
         ).apply { isTransitive = false }.singleFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(digest == "163ef0ec28efa79f458cea2901d2da613fb25ce2d61aad7d2fc956963621f698") {
+        check(digest == "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f") {
             "Shared updater experimental AAR checksum mismatch"
         }
         ZipFile(artifact).use { aar ->
             for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
-                check(aar.getEntry("jni/$abi/libn2k02_updater_metadata.so") != null) { "Updater AAR missing $abi" }
+                check(aar.getEntry("jni/$abi/libn2k02_updater_metadata.so") == null) { "Manual updater must not ship retired metadata JNI for $abi" }
         }
         for (name in listOf("debugCompileClasspath", "debugRuntimeClasspath", "releaseCompileClasspath", "releaseRuntimeClasspath")) {
             val graph = configurations.getByName(name).incoming.resolutionResult
@@ -337,11 +336,11 @@ val verifyNetworkCoreArtifact = tasks.register("verifyNetworkCoreArtifact") {
     group = "verification"
     doLast {
         val artifact = configurations.detachedConfiguration(
-            dependencies.create("dev.n2k02:networkcore:0.1.0-exp-0da0bf8b156e@aar")
+            dependencies.create("dev.n2k02:networkcore:0.1.0-exp-504f687a4a62@aar")
         ).apply { isTransitive = false }.singleFile
         val digest = MessageDigest.getInstance("SHA-256").digest(artifact.readBytes())
             .joinToString("") { "%02x".format(it.toInt() and 255) }
-        check(digest == "274d5549e4918b3be87618b368bcd51a68c9b189e5e4a87ead7b5eaf1c52bcb7") { "NetworkCore AAR checksum mismatch" }
+        check(digest == "e2e1f938e16e81935f5ccb5c806e668531d63beed0df3abc8ba0ce0b1539f66a") { "NetworkCore AAR checksum mismatch" }
         ZipFile(artifact).use { aar ->
             for (abi in listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"))
                 check(aar.getEntry("jni/$abi/libn2k02_network_jni.so") != null) { "NetworkCore AAR missing $abi" }

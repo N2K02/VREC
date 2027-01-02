@@ -1,5 +1,6 @@
 ## Experimental
 
+- Improved: Updated verified Rust networking and manual-only updater, removing obsolete update metadata native code.
 - Improved: Rust PCM16 waveform peak measurement reduces integer magnitudes and normalizes only once, preserving exact preview values.
 - Changed: Update status cards use neutral backgrounds instead of colored fills.
 - Improved: Compact status icons identify available, completed and failed updates.
