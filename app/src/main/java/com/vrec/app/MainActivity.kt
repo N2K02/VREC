@@ -1,5 +1,9 @@
 package com.vrec.app
 
+import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.luminance
+import androidx.core.view.WindowInsetsControllerCompat
+
 import android.Manifest
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -13,6 +17,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Folder
+import androidx.compose.material.icons.rounded.AccessTime
+import androidx.compose.material.icons.rounded.Storage
+import dev.n2k02.theme.N2K02DashboardMetric
+import dev.n2k02.theme.N2K02DashboardMetricGrid
+import dev.n2k02.theme.N2K02DashboardMetricItem
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardTone
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.PowerSettingsNew
@@ -34,8 +46,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -138,6 +148,14 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             VrecTheme {
+                val lightStatus = MaterialTheme.colorScheme.background.luminance() > 0.179f
+                val lightNavigation = MaterialTheme.colorScheme.surfaceContainer.luminance() > 0.179f
+                SideEffect {
+                    WindowInsetsControllerCompat(window, window.decorView).apply {
+                        isAppearanceLightStatusBars = lightStatus
+                        isAppearanceLightNavigationBars = lightNavigation
+                    }
+                }
                 App(openAdbSetup = openAdbSetup, onAdbSetupHandled = { openAdbSetup = false })
             }
         }
@@ -372,6 +390,8 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
     }
 
     Scaffold(
+        containerColor = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground,
         topBar = {
             VrecBrandHeader(
                 title = title,
@@ -384,8 +404,8 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
             val shellActive by AdbFallbackNotice.enhancedActive.collectAsState()
             val updateStatus by LiveUpdater.controller.status.collectAsState()
             Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 4.dp,
+                color = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(Modifier.navigationBarsPadding()) {
@@ -397,7 +417,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
                         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
                     )
                     NavigationBar(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
                         tonalElevation = 0.dp,
                     ) {
                         listOf(
@@ -432,7 +452,11 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
             }
         },
     ) { padding ->
-        Surface(Modifier.fillMaxSize().padding(padding)) {
+        Surface(
+            Modifier.fillMaxSize().padding(padding),
+            color = MaterialTheme.colorScheme.background,
+            contentColor = MaterialTheme.colorScheme.onBackground,
+        ) {
             when (screen) {
                 Screen.HOME -> HomeScreen(
                     onOpenRecordings = { navigateTo(Screen.RECORDINGS) },
@@ -462,7 +486,7 @@ private fun App(openAdbSetup: Boolean, onAdbSetupHandled: () -> Unit) {
 /** mRadio-style header: one page icon/title on the left, app mark on the right. */
 @Composable
 private fun VrecBrandHeader(title: String, icon: ImageVector, onUp: (() -> Unit)?) {
-    Surface(color = MaterialTheme.colorScheme.surface) {
+    Surface(color = MaterialTheme.colorScheme.background, contentColor = MaterialTheme.colorScheme.onBackground) {
         Row(
             modifier = Modifier.fillMaxWidth().statusBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 10.dp),
@@ -685,19 +709,17 @@ private fun HomeScreen(onOpenRecordings: () -> Unit, onManageConnection: () -> U
             colors = CardDefaults.cardColors(containerColor = HomePanelStyle.color()),
             border = HomePanelStyle.border(),
         ) {
-            androidx.compose.material3.ListItem(
-                headlineContent = { Text("Recordings") },
-                supportingContent = { Text("Play, organize, and share saved calls") },
-                leadingContent = { Icon(Icons.Rounded.Folder, contentDescription = null) },
-                trailingContent = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) },
-                colors = androidx.compose.material3.ListItemDefaults.colors(containerColor = Color.Transparent),
+            N2K02DashboardSectionHeader(
+                title = "Recordings",
+                subtitle = "Play, organize, and share saved calls",
+                icon = Icons.Rounded.Folder,
+                modifier = Modifier.padding(16.dp),
             )
             RecordingLibraryStatBadges(libraryStats)
         }
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecordingLibraryStatBadges(result: Result<RecordingLibraryStats>?) {
     val stats = result?.getOrNull()
@@ -711,28 +733,27 @@ private fun RecordingLibraryStatBadges(result: Result<RecordingLibraryStats>?) {
         )
         return
     }
-    FlowRow(
+    Column(
         modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 14.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        RecordingLibraryStatBadge("${stats.count} saved")
-        RecordingLibraryStatBadge("${stats.durationLabel()} · ${if (stats.hasUnknownDuration) "Known time" else "Total time"}")
-        RecordingLibraryStatBadge("${android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes)} · Audio")
-    }
-}
-
-@Composable
-private fun RecordingLibraryStatBadge(label: String) {
-    Surface(
-        shape = RoundedCornerShape(50),
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-    ) {
-        Text(
-            text = label,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-            style = MaterialTheme.typography.labelMedium,
+        N2K02DashboardMetricGrid(
+            items = listOf(
+                N2K02DashboardMetricItem("Saved", stats.count.toString(), Icons.Rounded.Folder),
+                N2K02DashboardMetricItem(
+                    if (stats.hasUnknownDuration) "Known time" else "Total time",
+                    stats.durationLabel(), Icons.Rounded.AccessTime,
+                ),
+            ),
+            preferredColumns = 2,
+            compact = true,
+        )
+        N2K02DashboardMetric(
+            label = "Audio",
+            value = android.text.format.Formatter.formatShortFileSize(context, stats.audioBytes),
+            icon = Icons.Rounded.Storage,
+            modifier = Modifier.fillMaxWidth(),
+            compact = true,
         )
     }
 }
@@ -757,29 +778,29 @@ private fun RecordingMasterCard(
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Rounded.Mic, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-                Column(Modifier.weight(1f)) {
-                    Text("Call recording", style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold)
-                    Text(status.label, style = MaterialTheme.typography.bodyMedium)
-                }
-                Switch(
-                    checked = enabled,
-                    onCheckedChange = onEnabledChange,
-                    enabled = RecordingTransportPresentation.canChangeMasterToggle(state, shellActive),
-                    modifier = Modifier.semantics { contentDescription = "Enable call recording" },
-                )
-            }
-            Surface(shape = RoundedCornerShape(50), color = MaterialTheme.colorScheme.secondaryContainer) {
-                Text("${backend.title} · ${if (ready) "Ready" else "Not ready"}",
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                    style = MaterialTheme.typography.labelMedium)
-            }
+            N2K02DashboardSectionHeader(
+                title = "Call recording",
+                subtitle = status.label,
+                icon = Icons.Rounded.Mic,
+                tone = when {
+                    status.captureActive -> N2K02DashboardTone.GOOD
+                    !enabled -> N2K02DashboardTone.NEUTRAL
+                    ready -> N2K02DashboardTone.GOOD
+                    else -> N2K02DashboardTone.WARN
+                },
+                trailingAction = {
+                    Switch(
+                        checked = enabled,
+                        onCheckedChange = onEnabledChange,
+                        enabled = RecordingTransportPresentation.canChangeMasterToggle(state, shellActive),
+                        modifier = Modifier.semantics { contentDescription = "Enable call recording" },
+                    )
+                },
+            )
+            N2K02DashboardStatusChip(
+                text = "${backend.title} · ${if (ready) "Ready" else "Not ready"}",
+                tone = if (ready) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+            )
             if (actionLabel != null) {
                 if (ready) {
                     androidx.compose.material3.TextButton(onClick = onNextAction) { Text(actionLabel) }

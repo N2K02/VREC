@@ -17,7 +17,7 @@ class RecordingLibrarySafetyContractTest {
         val read = store.substringAfter("fun trashed(").substringBefore("fun moveToTrash(")
         assertFalse(read.contains("purgeTrash("))
         val library = source("ui/RecordingsList.kt")
-        assertTrue(library.contains("withContext(Dispatchers.IO) { RecordingStore.list(context) }"))
+        assertTrue(library.contains("withContext(Dispatchers.IO) { RecordingLibraryIndex(RecordingStore.list(context)) }"))
         val trash = library.substringAfter("private fun RecentlyDeletedRecordings(")
             .substringBefore("private fun RecordingRow(")
         assertTrue(trash.contains("withContext(Dispatchers.IO) { RecordingStore.trashed(context) }"))

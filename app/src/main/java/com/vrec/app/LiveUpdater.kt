@@ -14,7 +14,10 @@ internal object LiveUpdater {
     private lateinit var app: Context
     private var instance: UpdaterController? = null
     val experimentalEnabled = MutableStateFlow(false)
-    // Block installation while recording is starting, active, or paused.
+    // Manual installation only. The shell helper independently observes incoming
+    // calls and can start capture while the app is suspended; a local lease
+    // cannot safely reserve that admission boundary.
+    // Preserve the existing manual install guard for current capture/calls.
     val installGuard = UpdateInstallGuard { !com.vrec.app.recording.AdbFallbackNotice.enhancedActive.value &&
         !com.vrec.app.recording.AdbFallbackNotice.enhancedPaused.value &&
         !com.vrec.app.calls.CallMonitor.hasLiveCall() }

@@ -7,3 +7,5 @@ local.properties
 captures/
 .externalNativeBuild/
 .cxx/
+/native/ogg-integrity/target/
+__pycache__/

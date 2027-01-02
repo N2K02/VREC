@@ -11,6 +11,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 WORK="${RUNNER_TEMP:-/tmp}/vrec-check"; mkdir -p "$WORK"
 reliability() { python3 "$HERE/reliability_smoke.py" "$@"; }
 reliability self-test
+python3 "$HERE/startup_compare.py" --self-test
 python3 "$HERE/ui.py" self-test
 ui() { python3 "$HERE/ui.py" "$@"; }
 shot() { mkdir -p "$WORK/shots"; adb exec-out screencap -p > "$WORK/shots/$1.png" || true; }
@@ -47,13 +48,55 @@ if [ ! -f "$APK" ]; then
   "$BT/apksigner" sign --ks "$WORK/check.jks" --ks-pass pass:checkcheck --out "$WORK/check.apk" app/build/outputs/apk/release/app-release-unsigned.apk
   APK="$WORK/check.apk"
 fi
+python3 -B scripts/test_verify_updater_native_apk.py
+python3 scripts/verify-rust-ogg-apk.py "$APK" --emulator
+python3 scripts/verify-adb-native-apk.py "$APK" arm64-v8a armeabi-v7a x86_64
+# Public stable APKs contain phone ABIs only. Build the exact trusted PR
+# base source with its existing emulatorAbi switch instead, and measure the
+# same minified variant on the same emulator. This is not an installation of
+# the published phone APK. No permissions granted and no helper started yet.
+rm -f "$WORK/baseline.apk"
+if [ -n "${VREC_BASELINE_REF:-}" ]; then
+  [[ "$VREC_BASELINE_REF" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid baseline commit"
+  git fetch --no-tags origin "$VREC_BASELINE_REF"
+  git worktree add --detach "$WORK/baseline-source" "$VREC_BASELINE_REF"
+  (
+    cd "$WORK/baseline-source"
+    chmod +x gradlew
+    ./gradlew --no-daemon assembleRelease -PemulatorAbi=true
+    test -s app/build/outputs/apk/release/app-release.apk
+    cp app/build/outputs/apk/release/app-release.apk "$WORK/baseline.apk"
+  )
+  git worktree remove --force "$WORK/baseline-source"
+  echo "Built exact stable source $VREC_BASELINE_REF for the emulator (not public ARM APK)."
+fi
 root
 adb logcat -G 16M
+cold_runs() {
+  local prefix="$1"
+  for index in 1 2 3; do
+    adb shell am force-stop "$PKG"
+    adb logcat -c; adb logcat -b crash -c
+    reliability start "$PKG" "$WORK/shots" "$prefix-$index"
+    alive "$prefix launch $index"
+  done
+}
+if [ -s "$WORK/baseline.apk" ]; then
+  adb install -r "$WORK/baseline.apk"
+  cold_runs baseline-cold
+  adb uninstall "$PKG"
+fi
 adb install -r "$APK"
 adb logcat -c; adb logcat -b crash -c
 
 # --- Start ---------------------------------------------------------------
-reliability start "$PKG" "$WORK/shots" cold-start; alive "First start without permissions"
+cold_runs candidate-cold
+# Keep the established cold-start artifact name for tooling consuming it.
+cp "$WORK/shots/candidate-cold-3.json" "$WORK/shots/cold-start.json"
+if [ -s "$WORK/baseline.apk" ]; then
+  python3 "$HERE/startup_compare.py" "$WORK/shots"
+fi
+alive "First start without permissions"
 for p in READ_PHONE_STATE READ_CALL_LOG READ_CONTACTS RECORD_AUDIO POST_NOTIFICATIONS; do
   adb shell pm grant "$PKG" "android.permission.$p"
 done
@@ -70,6 +113,10 @@ put_prefs() { # name, xml lines
 put_prefs vrec_experimental_recorder "<string name=\"shell_daemon_token\">$TOKEN</string>"
 put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="auto_record" value="false" />'
 put_prefs vrec_connection '<string name="connection_backend">ADB</string>'
+# Disposable emulator only: reset synthetic cached update offers/check
+# cooldown after cold-start benchmark. Default stable channel is unchanged;
+# the normal onResume route now actually reads and validates the feed.
+put_prefs app_updater ''
 adb push app/src/main/assets/vrec-capture.jar /data/local/tmp/vrec-capture.jar >/dev/null
 adb shell "chown shell:shell /data/local/tmp/vrec-capture.jar; chmod 600 /data/local/tmp/vrec-capture.jar"
 # As user 2000 without restarting adbd: that would end everything it started, the helper included.
@@ -86,6 +133,39 @@ helper_pid() { adb shell "ps -A -o USER,PID,ARGS" | awk '$1 == "shell" && /com[.
 helper_runs() { [ -n "$(helper_pid)" ]; }
 helper_runs || fail "The helper did not start as Android's shell user"
 open_app; alive "Start next to the helper"
+reliability screen "$PKG" "$WORK/shots" dashboard-home "Call recording" "Recordings"
+reliability appearance "$PKG" "$WORK/shots" dashboard-home-dark-large "Call recording"
+
+
+# Open the real shared updater UI in the minified release without changing
+# update channels, authorizing a transfer, or installing any update.
+ui tap "Settings" 20 || fail "No Settings for shared updater smoke"
+reliability screen "$PKG" "$WORK/shots" dashboard-settings-grouped "Capture and playback" "Recording" "About & updates"
+reliability appearance "$PKG" "$WORK/shots" dashboard-settings-grouped-large "Capture and playback" "Recording"
+ui tap "Connection" 20 || fail "No Connection destination in grouped Settings"
+ui wait "Connection selection" 20 || fail "Connection did not open"
+reliability screen "$PKG" "$WORK/shots" connection-settings "Connection selection"
+reliability appearance "$PKG" "$WORK/shots" connection-settings-dark-large "Connection selection"
+ui tap "Navigate up" 20 || fail "No return to grouped Settings from Connection"
+ui tap "About & updates" 20 || fail "No shared updater page"
+ui wait "Experimental updates" 20 || fail "Shared updater page did not render"
+alive "Shared updater page open"
+# Real consumer metadata validation, never grant permissions, change channel
+# or download/install an update. Native execution is required, not just JNI presence.
+UPDATER_NATIVE=no
+for _ in $(seq 45); do
+  if adb logcat -d -s N2K02Updater | grep -E "Rust metadata (array|object) scan active" >/dev/null; then
+    UPDATER_NATIVE=yes
+    break
+  fi
+  sleep 1
+done
+[ "$UPDATER_NATIVE" = yes ] || fail "The minified shared updater did not execute the Rust metadata scanner"
+echo "::notice title=Rust updater metadata::Native scan active in real VREC consumer"
+shot updater-page
+reliability appearance "$PKG" "$WORK/shots" updater-page-dark-large "Experimental updates"
+ui tap "Home" 20 || fail "No Home after shared updater check"
+echo "::notice title=Shared updater::Minified app updater page rendered"
 
 # --- A call that was already running when VREC's process was replaced ----------
 adb emu gsm call 59991111; sleep 4
@@ -120,11 +200,28 @@ for _ in $(seq 40); do
   sleep 1
 done
 [ -n "${SAVED:-}" ] || fail "The recording was not saved"
+logged "Ogg integrity verified: Rust" 10 || fail "The minified app did not verify the complete recovered recording through Rust"
+adb logcat -d -s VREC | grep -F "Ogg integrity verified: Rust" | tail -1
 SIZE=$(adb shell stat -c %s "$SAVED" | tr -d '\r')
 [ "$SIZE" -gt 0 ] || fail "The saved call recording is empty"
 echo "::notice title=Manual start::A call found again after a restart was recorded: $(basename "$SAVED"), $SIZE bytes"
 adb shell "cat '$SAVED.json'" | grep '"direction":"INCOMING"' >/dev/null || fail "The recovered call has the wrong direction"
 alive "After the call"
+open_app
+ui wait "Call recording" 20 || fail "Home did not return after the synthetic call"
+logged "Recording inventory summary: Rust" 15 || fail "The real Home inventory did not execute the native summary"
+
+# Real minified app path: the recovered synthetic call includes metadata. The
+# Android document picker creates a local encrypted backup; assert backend
+# proof rather than only checking that the native ELF is present.
+ui tap "Settings" 20 || fail "No Settings for backup"
+ui tap "Backup & restore" 20 || fail "No encrypted backup page"
+reliability screen "$PKG" "$WORK/shots" backup-settings "Create encrypted backup" "Restore from backup"
+reliability appearance "$PKG" "$WORK/shots" backup-settings-dark-large "Create encrypted backup"
+ui tap "Create encrypted backup" 20 || fail "No backup create action"
+python3 "$HERE/backup_export_check.py" || fail "Signed encrypted backup failed"
+logged "Backup metadata preflight: Rust" 10 || fail "Signed backup did not run Rust metadata preflight"
+ui tap "Home" 20 || fail "No Home after local backup"
 
 # --- Transcripts ------------------------------------------------------------
 ui tap "Settings" 15 || fail "No Settings"
@@ -162,6 +259,14 @@ done
 ask() { # open a recording's details and ask for its transcript
   adb shell am force-stop "$PKG"; open_app
   ui tap "Recordings" 15 || fail "No Recordings"
+  logged "Recording library numeric index: Rust" 15 || fail "Signed recording library did not execute native numeric index"
+  if [ "$1" = "09:00" ]; then
+    # The first matching visible Incoming label is the filter chip above rows.
+    ui tap-first "Incoming" 15 || fail "No incoming filter chip"
+    logged "Recording library filter index: Rust" 15 || fail "Signed recording library did not execute native filter"
+    ui wait "09:00" 15 || fail "Incoming synthetic recording disappeared"
+    ui tap-first "All recordings" 15 || fail "No all-recordings filter chip"
+  fi
   ui tap "$1" 15 || fail "Recording $1 is not in the list"
   ui wait "Transcript" 15 || fail "No transcript section"
 }
@@ -173,6 +278,9 @@ finished 20260101_090000_IN.ogg || fail "The short transcript never finished"
 transcript 20260101_090000_IN.ogg > "$WORK/short.json"
 python3 "$HERE/transcript_check.py" "short call" "$WORK/short.json" 0.25 1 "$SAID1" || fail "The short transcript is wrong"
 ui wait "Key points" 15 || fail "The details do not show the transcript"
+logged "Speech PCM conversion: Rust" 15 || fail "The real decoded transcript did not run the Rust PCM converter"
+logged "Waveform PCM peak: Rust" 30 || fail "The real saved-recording waveform did not run the Rust PCM peak reducer"
+logged "Call insights ranking backend: Rust" 15 || fail "Minified app did not run the native extractive ranking"
 reliability screen "$PKG" "$WORK/shots" details "Key points"
 alive "After a transcript"
 
@@ -199,7 +307,8 @@ finished 20260101_100000_OUT.ogg || fail "The long transcript never finished"
 [ "$KILLED" = yes ] || fail "The speech process was never interrupted"
 transcript 20260101_100000_OUT.ogg > "$WORK/long.json"
 python3 "$HERE/transcript_check.py" "long call, interrupted once" "$WORK/long.json" 0.25 12 "$SAID0 $SAID1" || fail "The long transcript is wrong"
-adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; reliability screen "$PKG" "$WORK/shots" recordings
+adb shell am force-stop "$PKG"; open_app; ui tap "Recordings" 15 || fail "No Recordings"; sleep 2; reliability screen "$PKG" "$WORK/shots" recordings "More recording options"
+reliability appearance "$PKG" "$WORK/shots" recordings-dark-large "More recording options"
 
 # --- Deleting a recording, or choosing another language, while its transcript is being written -------
 PROBLEMS=0
@@ -228,7 +337,7 @@ only_recording "$GONE" 50
 write_until_busy "$GONE" "11:00"
 STALE=$(left_of 20260101_100000)
 [ -z "$STALE" ] || problem "Transcripts of recordings that no longer exist are still there: $STALE"
-adb shell input keyevent KEYCODE_BACK
+ui dismiss-sheet "More recording options" 45 || fail "Recording details did not close before trash test"
 to_trash() { # from the list to Recently Deleted, with the only recording in it
   sleep 2; step "More recording options" "Delete all recordings" || fail "No library menu"
   step "Delete all recordings" "Move to trash" || fail "No delete action"
@@ -258,7 +367,7 @@ alive "After deleting"
 MIXED=20260101_120000_IN.ogg
 only_recording "$MIXED" 30
 write_until_busy "$MIXED" "12:00"
-adb shell input keyevent KEYCODE_BACK
+ui dismiss-sheet "More recording options" 45 || fail "Recording details did not close before language test"
 sleep 2; ui tap "Settings" 15 || fail "No Settings"
 sleep 3
 step "Transcripts" "Write down calls" || fail "No Transcripts page"
@@ -273,6 +382,50 @@ finished "$MIXED" || fail "The transcript never finished after the language chan
 transcript "$MIXED" > "$WORK/language.json"
 python3 "$HERE/transcript_check.py" --one-language fr "$WORK/language.json" || problem "The language changed halfway and the transcript is not in one language"
 [ "$PROBLEMS" = 0 ] || fail "$PROBLEMS transcript safety checks failed"
+
+# --- Numeric inventory retention: disposable synthetic files only ----------
+# Exercise the existing opt-in policy through the real Recordings entry point.
+# A stale non-favorite moves with its sidecar; a stale favorite and a recent
+# recording remain. No new retention setting or delete authority is added.
+[ "$(adb shell getprop ro.kernel.qemu | tr -d '\r')" = 1 ] || fail "Retention fixture requires emulator"
+adb shell am force-stop "$PKG"
+NOW_S=$(adb shell date +%s | tr -d '\r')
+[[ "$NOW_S" =~ ^[0-9]+$ ]] || fail "Could not read emulator clock"
+OLD_MS=$(((NOW_S - 45 * 86400) * 1000))
+RECENT_MS=$(((NOW_S - 2 * 86400) * 1000))
+ffmpeg -v error -y -f lavfi -i sine=frequency=440:duration=0.15 -ar 48000 -ac 1 -c:a libopus "$WORK/retention-fixture.ogg"
+retention_fixture() {
+  local file="$1" started="$2" favorite="$3"
+  printf '{"startedAt":%s,"favorite":%s,"durationMs":150,"direction":"UNKNOWN"}' "$started" "$favorite" > "$WORK/retention.json"
+  adb push "$WORK/retention-fixture.ogg" "$REC/$file" >/dev/null
+  adb push "$WORK/retention.json" "$REC/$file.json" >/dev/null
+  adb shell "chown $OWNER:ext_data_rw $REC/$file $REC/$file.json; chmod 660 $REC/$file $REC/$file.json"
+}
+retention_fixture inventory-old.ogg "$OLD_MS" false
+retention_fixture inventory-favorite.ogg "$OLD_MS" true
+retention_fixture inventory-recent.ogg "$RECENT_MS" false
+open_app
+ui tap "Recordings" 20 || fail "No Recordings for default retention"
+ui wait "4 saved" 30 || fail "Synthetic retention library did not load"
+adb shell "test -f $REC/inventory-old.ogg" || fail "Default Never moved a synthetic recording"
+
+# Existing preference, set only on the disposable emulator. Reuse the normal
+# Recordings/cleanup path; do not call a special test-only native entry point.
+adb shell am force-stop "$PKG"
+put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="auto_record" value="false" /><int name="saved_retention_days" value="30" />'
+open_app
+ui tap "Recordings" 20 || fail "No Recordings for opted-in retention"
+logged "Recording retention candidates: Rust" 20 || fail "Real retention did not execute Rust advisory candidates"
+for _ in $(seq 30); do
+  adb shell "test -f $REC/.trash/inventory-old.ogg && test -f $REC/.trash/inventory-old.ogg.json" && break
+  sleep 1
+done
+adb shell "test -f $REC/.trash/inventory-old.ogg && test -f $REC/.trash/inventory-old.ogg.json && test ! -e $REC/inventory-old.ogg" || fail "Old non-favorite did not move with metadata"
+adb shell "test -f $REC/inventory-favorite.ogg && test -f $REC/inventory-favorite.ogg.json && test -f $REC/inventory-recent.ogg && test -f $REC/inventory-recent.ogg.json" || fail "Favorite or recent recording was not preserved"
+echo "::notice title=Rust inventory retention::Default Never protected old files; opted-in retention moved stale non-favorite and preserved favorite/recent"
+adb shell am force-stop "$PKG"
+put_prefs vrec '<boolean name="recording_enabled" value="true" /><boolean name="auto_record" value="false" />'
+open_app
 
 MAIN=$(adb shell dumpsys meminfo "$PKG" | awk '/TOTAL PSS:/ && !seen {print $3; seen=1}' || true)
 echo "::notice title=Memory::speech process at most $((PEAK / 1024)) MB, recorder process $((MAIN / 1024)) MB"

@@ -8,9 +8,12 @@ class NoAppLogsContractTest {
     @Test fun settingsKeepADBAndUpdatesWithoutEmbeddedLogs() {
         val ui=src("app/src/main/java/com/vrec/app/ui/SettingsScreen.kt")
         assertFalse(ui.contains("onOpenLog"))
-        assertFalse(ui.contains("headlineContent = { Text(\"Logs\") }"))
-        assertFalse(ui.contains("headlineContent = { Text(\"ADB diagnostics\") }"))
-        assertTrue(ui.contains("headlineContent = { Text(SettingsDestination.UPDATES.title) }"))
+        assertFalse(ui.contains("title = \"Logs\""))
+        assertFalse(ui.contains("LOGS(\"Logs\""))
+        assertFalse(ui.contains("title = \"ADB diagnostics\""))
+        assertFalse(ui.contains("DIAGNOSTICS(\"ADB diagnostics\""))
+        assertTrue(ui.contains("title = SettingsDestination.UPDATES.title"))
+        assertTrue(ui.contains("onClick = { onSectionChange(SettingsDestination.UPDATES) }"))
         assertFalse(src("app/src/main/java/com/vrec/app/MainActivity.kt").contains("Screen.LOG"))
     }
     @Test fun redactToLogcatWithoutPersistingPrivateJournals() {

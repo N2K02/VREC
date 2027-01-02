@@ -1,5 +1,9 @@
 package com.vrec.app.ui
 
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardStatusChip
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+
 import android.os.SystemClock
 import android.content.Intent
 import android.provider.Settings
@@ -171,21 +175,14 @@ fun LocalAdbHomeCard(recordingActive: Boolean = false, standardRecording: Boolea
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Icon(
-                    if (healthy) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-                Column(Modifier.weight(1f)) {
-                    Text("ADB recording setup", style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold)
-                    Text("Auto-detect · USB or Wireless debugging",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                AdbUidBadge(badge, needsUsbBootstrap)
-            }
+            N2K02DashboardSectionHeader(
+                title = "ADB recording setup",
+                subtitle = "Auto-detect · USB or Wireless debugging",
+                icon = if (healthy) Icons.Rounded.CheckCircle else Icons.Rounded.Info,
+                tone = if (healthy) N2K02DashboardTone.GOOD else N2K02DashboardTone.INFO,
+                compact = true,
+            )
+            AdbUidBadge(badge, needsUsbBootstrap)
             if (!devOptionsOn && !verified) {
                 Text(
                     "Android did not confirm Developer options status. This check can be unreliable for third-party apps. If debugging is already enabled, continue setup; otherwise enable Developer options in Android Settings.",
@@ -333,12 +330,11 @@ fun LocalAdbHomeCard(recordingActive: Boolean = false, standardRecording: Boolea
 /** Badge represents a verified current shell session, not merely an open TCP socket. */
 @Composable
 private fun AdbUidBadge(state: AdbBadgePolicy.State, needsUsbBootstrap: Boolean) {
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val accent = when (state) {
-        AdbBadgePolicy.State.SUCCESS -> if (dark) Color(0xFF91E3AF) else Color(0xFF237642)
-        AdbBadgePolicy.State.FAILED -> MaterialTheme.colorScheme.error
-        AdbBadgePolicy.State.IN_PROGRESS -> if (dark) Color(0xFFFFD18A) else Color(0xFF8B6018)
-        AdbBadgePolicy.State.DISCONNECTED -> MaterialTheme.colorScheme.onSurfaceVariant
+    val tone = when (state) {
+        AdbBadgePolicy.State.SUCCESS -> N2K02DashboardTone.GOOD
+        AdbBadgePolicy.State.FAILED -> N2K02DashboardTone.ERROR
+        AdbBadgePolicy.State.IN_PROGRESS -> N2K02DashboardTone.WARN
+        AdbBadgePolicy.State.DISCONNECTED -> N2K02DashboardTone.NEUTRAL
     }
     val label = when (state) {
         AdbBadgePolicy.State.SUCCESS -> "UID 2000 ✓"
@@ -346,16 +342,5 @@ private fun AdbUidBadge(state: AdbBadgePolicy.State, needsUsbBootstrap: Boolean)
         AdbBadgePolicy.State.IN_PROGRESS -> "Connecting…"
         AdbBadgePolicy.State.DISCONNECTED -> if (needsUsbBootstrap) "USB setup" else "Connect"
     }
-    androidx.compose.material3.Surface(
-        shape = RoundedCornerShape(50),
-        color = accent.copy(alpha = 0.12f),
-        border = BorderStroke(0.75.dp, accent.copy(alpha = 0.32f)),
-    ) {
-        Text(
-            label, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            color = accent,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
+    N2K02DashboardStatusChip(text = label, tone = tone, compact = true)
 }

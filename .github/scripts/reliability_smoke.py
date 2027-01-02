@@ -10,6 +10,7 @@ import time
 import xml.etree.ElementTree as ET
 
 import ui as vrec_ui
+from update_hero_contract import assert_neutral_update_hero, self_test as verify_update_hero_fixture
 
 
 def adb(*args, binary=False):
@@ -170,15 +171,64 @@ def quiet(pkg, out, name):
 
 
 
+def status_bar_contrast(raw, dark):
+    """Actual Android system clock contrast, allowing translucent gray glyphs."""
+    import struct
+    if len(raw) < 12:
+        raise ValueError("missing raw screenshot")
+    width, height, fmt = struct.unpack_from("<III", raw)
+    header = len(raw) - width * height * 4
+    if not (100 <= width <= 4096 and 100 <= height <= 4096 and fmt in (1, 2, 5) and header in (12, 16)):
+        raise ValueError("unexpected raw screenshot layout")
+    # Android renders system glyphs with opacity; an accessible dark-gray
+    # clock is not supposed to be pure black. Measure relative luminance
+    # using WCAG contrast rather than requiring fixed RGB values.
+    def channel(value):
+        v = value / 255
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
+    lut = tuple(channel(i) for i in range(256))
+    def lum(offset):
+        r, g, b = raw[offset:offset+3]
+        if fmt == 5:  # BGRA_8888
+            r, b = b, r
+        return .2126 * lut[r] + .7152 * lut[g] + .0722 * lut[b]
+    levels = sorted(lum(header + (y * width + x) * 4)
+                    for y in range(height // 25) for x in range(width // 5))
+    background = levels[len(levels) // 2]
+    if dark:
+        marks = sum((v + .05) / (background + .05) >= 4.5 for v in levels)
+    else:
+        marks = sum((background + .05) / (v + .05) >= 4.5 for v in levels)
+    return (background <= .11 if dark else background >= .37) and marks >= max(25, width * height // 80000)
+
+
+
+def assert_status_bar_contrast(dark, out, name):
+    deadline = time.monotonic() + 20
+    while time.monotonic() < deadline:
+        if status_bar_contrast(adb("exec-out", "screencap", binary=True), dark):
+            return
+        time.sleep(1)
+    pathlib.Path(out).mkdir(parents=True, exist_ok=True)
+    (pathlib.Path(out) / (name + "-contrast-failure.png")).write_bytes(adb("exec-out", "screencap", "-p", binary=True))
+    raise AssertionError("System status clock has insufficient contrast for " + ("dark" if dark else "light"))
+
 def appearance(pkg, out, name, labels):
     # The CI emulator is dedicated to this test. Restore its settings even on failure.
     font = adb("shell", "settings", "get", "system", "font_scale").strip()
     night = adb("shell", "settings", "get", "secure", "ui_night_mode").strip()
     try:
+        adb("shell", "cmd", "uimode", "night", "no")
+        time.sleep(3)
+        assert_status_bar_contrast(False, out, name + "-light")
+        capture(pkg, out, name.replace("-dark-large", "-light"), labels)
         adb("shell", "cmd", "uimode", "night", "yes")
         adb("shell", "settings", "put", "system", "font_scale", "1.3")
         time.sleep(4)
+        assert_status_bar_contrast(True, out, name + "-dark")
         capture(pkg, out, name, labels)
+        if name == "updater-page-dark-large":
+            assert_neutral_update_hero(adb("exec-out", "screencap", binary=True), app_nodes(pkg))
     finally:
         if font == "null":
             adb("shell", "settings", "delete", "system", "font_scale")
@@ -189,6 +239,21 @@ def appearance(pkg, out, name, labels):
 
 
 def self_test():
+    verify_update_hero_fixture()
+    def fixture(bg, ink):
+        width, height = 300, 500
+        pixels = bytearray(bytes((bg,bg,bg,255)) * (width * height))
+        for y in range(3, 13):
+            for x in range(3, 23):
+                start = (y * width + x) * 4
+                pixels[start:start+4] = bytes((ink,ink,ink,255))
+        return struct.pack("<IIII", width, height, 1, 0) + pixels
+    assert status_bar_contrast(fixture(16, 245), True)
+    assert status_bar_contrast(fixture(245, 16), False)
+    assert status_bar_contrast(fixture(249, 100), False)
+    assert not status_bar_contrast(fixture(249, 160), False)
+    assert not status_bar_contrast(fixture(16, 16), True)
+    assert not status_bar_contrast(fixture(245, 245), False)
     assert fits((0, 0, 10, 10), 10, 10)
     assert not fits((0, 0, 11, 10), 10, 10)
     assert number(r"TOTAL PSS:\s*(\d+)", "TOTAL PSS: 123 TOTAL RSS: 9") == 123

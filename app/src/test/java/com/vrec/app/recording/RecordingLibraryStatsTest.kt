@@ -46,6 +46,16 @@ class RecordingLibraryStatsTest {
         assertTrue(stats.hasUnknownDuration)
     }
 
+    @Test fun oversizedNumericTotalsSaturateInsteadOfWrappingNegative() {
+        val recordings = listOf(recording(Long.MAX_VALUE, Long.MAX_VALUE),
+            recording(3000L, 1200L), recording(Long.MIN_VALUE, Long.MIN_VALUE))
+        val stats = RecordingLibraryStats.from(recordings, preferNative = false)
+        assertEquals(Long.MAX_VALUE, stats.durationMs)
+        assertEquals(Long.MAX_VALUE, stats.audioBytes)
+        assertTrue(stats.hasUnknownDuration)
+        assertEquals(stats, RecordingLibraryStats.from(recordings))
+    }
+
     @Test fun shortDurationUsesSeconds() {
         assertEquals("17s", RecordingLibraryStats.from(listOf(recording(17_900, 10))).durationLabel())
     }

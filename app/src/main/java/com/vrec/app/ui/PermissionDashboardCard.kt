@@ -1,5 +1,10 @@
 package com.vrec.app.ui
 
+import dev.n2k02.theme.N2K02DashboardTone
+import dev.n2k02.theme.N2K02DashboardSectionHeader
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.ui.platform.LocalDensity
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -215,7 +220,7 @@ fun PermissionDashboardCard() {
     val required = permissions.filter { PermissionDashboardPolicy.requiredForRecording(it.first) }
     val optional = permissions.filterNot { PermissionDashboardPolicy.requiredForRecording(it.first) }
     val requiredReady = required.all { it.second }
-    val dark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val permissionColumns = if (LocalDensity.current.fontScale >= 1.3f) 1 else 2
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = HomePanelStyle.color(),
@@ -224,56 +229,41 @@ fun PermissionDashboardCard() {
         modifier = Modifier.fillMaxWidth(),
     ) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(
-                Modifier.fillMaxWidth().clickable { expanded = !expanded },
-                verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Icon(Icons.Rounded.VerifiedUser, contentDescription = null,
-                    tint = Color(0xFF66D9A4), modifier = Modifier.size(27.dp))
-                Column(Modifier.weight(1f)) {
-                    Text("Android permissions", style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold)
-                    Text("Required and optional access", style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                val summaryTint = if (requiredReady) {
-                    if (dark) Color(0xFF91E3AF) else Color(0xFF237642)
-                } else MaterialTheme.colorScheme.primary
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = summaryTint.copy(alpha = 0.12f),
-                    border = BorderStroke(0.75.dp, summaryTint.copy(alpha = 0.35f)),
-                ) {
-                    Text(if (requiredReady) "Required granted" else "Action needed",
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
-                        color = summaryTint, style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold)
-                }
-                Icon(
-                    if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
-                    contentDescription = if (expanded) "Collapse Android permissions" else "Expand Android permissions",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp),
-                )
-            }
+            N2K02DashboardSectionHeader(
+                title = "Android permissions",
+                subtitle = "Required and optional access",
+                icon = Icons.Rounded.VerifiedUser,
+                tone = if (requiredReady) N2K02DashboardTone.GOOD else N2K02DashboardTone.WARN,
+                status = if (requiredReady) "Required granted" else "Action needed",
+                modifier = Modifier.heightIn(min = 48.dp).clickable { expanded = !expanded },
+                compact = true,
+                trailingAction = {
+                    Icon(
+                        if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                        contentDescription = if (expanded) "Collapse Android permissions" else "Expand Android permissions",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                },
+            )
             if (expanded) {
                 listOf("Required for call detection" to required, "Optional features" to optional)
                     .forEach { (heading, items) ->
                     Text(heading, style = MaterialTheme.typography.titleSmall)
-                    items.chunked(2).forEach { group ->
+                    items.chunked(permissionColumns).forEach { group ->
                         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             group.forEach { (label, granted) ->
-                                val accent = when {
-                                    granted -> if (dark) Color(0xFF91E3AF) else Color(0xFF237642)
-                                    PermissionDashboardPolicy.requiredForRecording(label) -> MaterialTheme.colorScheme.error
-                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                val tone = when {
+                                    granted -> N2K02DashboardTone.GOOD
+                                    PermissionDashboardPolicy.requiredForRecording(label) -> N2K02DashboardTone.WARN
+                                    else -> N2K02DashboardTone.NEUTRAL
                                 }
+                                val colors = tone.colorsFor(MaterialTheme.colorScheme.surfaceContainerLow)
+                                val accent = colors.ink
                                 Surface(
                                     shape = RoundedCornerShape(15.dp),
-                                    color = accent.copy(alpha = 0.09f),
-                                    border = BorderStroke(0.75.dp, accent.copy(alpha = 0.26f)),
-                                    modifier = Modifier.weight(1f)
+                                    color = colors.container,
+                                    border = BorderStroke(0.75.dp, colors.border),
+                                    modifier = Modifier.weight(1f).heightIn(min = 48.dp)
                                         .then(if (!granted) Modifier.clickable { tryGrant(label) } else Modifier),
                                 ) {
                                     Row(
@@ -295,7 +285,7 @@ fun PermissionDashboardCard() {
                                         Icon(icon, contentDescription = null, tint = accent, modifier = Modifier.size(16.dp))
                                         Column(Modifier.weight(1f)) {
                                             Text(label, style = MaterialTheme.typography.labelSmall,
-                                                fontWeight = FontWeight.Medium, maxLines = 2, lineHeight = 15.sp)
+                                                fontWeight = FontWeight.Medium)
                                             Text(
                                                 if (granted) "Granted" else "Not granted",
                                                 color = accent,
@@ -305,7 +295,7 @@ fun PermissionDashboardCard() {
                                     }
                                 }
                             }
-                            repeat(2 - group.size) {
+                            repeat(permissionColumns - group.size) {
                                 androidx.compose.foundation.layout.Spacer(Modifier.weight(1f))
                             }
                         }
@@ -324,8 +314,11 @@ fun PermissionDashboardCard() {
                         else -> "Recording helper: Needs repair"
                     },
                     style = MaterialTheme.typography.bodySmall,
-                    color = if (helperReady && helperState == AdbPrivilegedApiHelper.State.RUNNING)
-                        MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    color = when {
+                        helperReady && helperState == AdbPrivilegedApiHelper.State.RUNNING -> N2K02DashboardTone.GOOD.uiAccent
+                        foregroundBusy || helperState == AdbPrivilegedApiHelper.State.STARTING -> N2K02DashboardTone.WARN.uiAccent
+                        else -> N2K02DashboardTone.ERROR.uiAccent
+                    },
                     modifier = Modifier.weight(1f),
                 )
                 if (!helperReady || helperState != AdbPrivilegedApiHelper.State.RUNNING) {

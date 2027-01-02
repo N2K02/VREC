@@ -24,7 +24,8 @@ import com.vrec.app.experimental.adb.ConnectionBackend
 @Composable
 internal fun InitialConnectionChoice(onContinue: (ConnectionBackend) -> Unit) {
     var choice by rememberSaveable { mutableStateOf(ConnectionBackend.ADB) }
-    Surface(Modifier.fillMaxSize()) {
+    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background,
+        contentColor = MaterialTheme.colorScheme.onBackground) {
         Column(
             modifier = Modifier.safeDrawingPadding().verticalScroll(rememberScrollState()).padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),

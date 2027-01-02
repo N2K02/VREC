@@ -6,8 +6,23 @@ import unittest
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[2]
+REVIEWED_UPDATER = "0.1.0-exp-3de2e7f2c331"
+UPDATER_SHA256 = "e43e422e92539bf870eb2dd0bd4e2c20a121e082e5e4bb79f49e06c5e6b4451f"
+
+def supported_updater_version(version):
+    return version == REVIEWED_UPDATER or (
+        bool(re.fullmatch(r"\d+\.\d+\.\d+", version))
+        and tuple(map(int, version.split('.'))) >= (0, 1, 34)
+    )
 
 class PublicReleaseContract(unittest.TestCase):
+    def test_emulator_validation_is_manual_only(self):
+        validation = (ROOT / '.github/workflows/validate-pr.yml').read_text()
+        self.assertIn('  workflow_dispatch:', validation)
+        self.assertIn("  emulator:\n    # Real-device verification is preferred; opt in to emulator runtime testing manually.\n    if: github.event_name == 'workflow_dispatch'", validation)
+        self.assertIn('testDebugUnitTest', validation)
+        self.assertIn('android-emulator-runner', validation)
+
     def test_token_free_source(self):
         for p in (ROOT / '.github/workflows').glob('*.yml'):
             source = p.read_text()
@@ -17,12 +32,24 @@ class PublicReleaseContract(unittest.TestCase):
 
     def test_runtime_uses_public_release_adapter(self):
         build = (ROOT / 'app/build.gradle.kts').read_text()
-        versions = re.findall(r'dev.n2k02:updater:(\d+\.\d+\.\d+)', build)
+        versions = re.findall(r'\b(?:implementation|api|compileOnly|runtimeOnly|\w+Implementation)\s*\(\s*["\x27]dev\.n2k02:updater:([^"\x27]+)["\x27]\s*\)', build)
         self.assertTrue(versions)
-        self.assertTrue(all(tuple(map(int, v.split('.'))) >= (0, 1, 34) for v in versions))
+        self.assertTrue(all(supported_updater_version(v) for v in versions))
+        if REVIEWED_UPDATER in versions:
+            self.assertEqual(set(versions), {REVIEWED_UPDATER})
+            self.assertIn(UPDATER_SHA256, build)
+            self.assertIn("dependsOn(verifyExperimentalUpdaterArtifact)", build)
+            self.assertIn("dependsOn(verifyNetworkCoreArtifact)", build)
+            self.assertIn('check(aar.getEntry("jni/$abi/libn2k02_updater_metadata.so") == null)', build)
         for p in (ROOT / 'app/src').rglob('*.kt'):
             if '/test/' not in str(p):
                 self.assertNotIn('publishedSource = PublishedUpdateSource(', p.read_text(), str(p))
+
+    def test_exact_experimental_public_adapter_pin_only(self):
+        for version in (REVIEWED_UPDATER, "0.1.34", "0.1.54"):
+            self.assertTrue(supported_updater_version(version))
+        for version in ("0.1.0-exp-11a68d0c2f74", "0.1.0-exp-f5b2db900457", "0.1.0-exp-80a6fbed752f", "0.1.0-exp-c34ddeea1260", "0.1.0-exp-a75ac468a5bf", "0.1.0-exp-15094e780544", "0.1.0-exp-latest", "0.1.+", "0.1.33", "latest.release", "0.1.54-SNAPSHOT"):
+            self.assertFalse(supported_updater_version(version))
 
     def test_stable_has_one_automatic_trigger(self):
         build = (ROOT / '.github/workflows/build.yml').read_text()
@@ -95,6 +122,34 @@ class PublicReleaseContract(unittest.TestCase):
         shell = (java / 'experimental/daemon/ExperimentalCaptureDaemon.kt').read_text()
         self.assertIn('@RequiresApi(Build.VERSION_CODES.Q)', shell)
         self.assertIn('if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&', shell)
+
+    def test_curated_release_notes_are_bounded_and_channel_specific(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("release_notes", ROOT / ".github/scripts/release_notes.py")
+        notes = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(notes)
+        raw = (ROOT / "RELEASE_NOTES.md").read_text(encoding="utf-8")
+        experimental = notes.render(raw, "Experimental")
+        stable = notes.render(raw, "Stable")
+        self.assertNotEqual(experimental, stable)
+        self.assertEqual(experimental.splitlines(), raw.split("## Stable")[0].strip().splitlines()[2:])
+        self.assertEqual(stable.splitlines(), raw.split("## Stable")[1].strip().splitlines())
+        for bad in ("", raw + "\n## Experimental\n", raw + "\nuncategorized", raw + "x" * 8193,
+                    raw.replace("- Improved:", "- unknown:", 1)):
+            with self.assertRaises(ValueError):
+                notes.render(bad, "Experimental")
+        with self.assertRaises(ValueError):
+            notes.render(raw, "Unspecified")
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn('channel=Experimental; else channel=Stable', build)
+        self.assertIn('python3 .github/scripts/release_notes.py "$channel"', build)
+        self.assertNotIn("git log --no-merges", build)
+
+    def test_installer_build_commit_metadata(self):
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        self.assertIn("printf '_Built from `%s`_\\n' \"${BUILD_COMMIT::7}\"", build)
+        self.assertTrue(build.startswith("name: Build APK\n"))
+        self.assertNotIn('echo "_Built from ${BUILD_COMMIT::7}', build)
 
     def test_both_channels_keep_real_version_metadata(self):
         workflows = [p.read_text() for p in (ROOT / '.github/workflows').glob('*.yml')]

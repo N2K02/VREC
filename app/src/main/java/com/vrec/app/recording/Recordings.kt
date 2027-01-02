@@ -295,7 +295,13 @@ object RecordingStore {
     fun cleanOldSaved(context: Context, nowMs: Long = System.currentTimeMillis()): Int {
         val days = savedDays(context)
         if (days == 0) return 0
-        return list(context).count { item ->
+        val snapshot = list(context)
+        // Advisory native prefilter only. Unavailable, malformed or oversized
+        // native batches fall back to every row in the original order.
+        val nativeCandidates = NativeRecordingInventory.retentionCandidates(snapshot, days, nowMs)
+        val indices = nativeCandidates?.asSequence() ?: snapshot.indices.asSequence()
+        return indices.count { id ->
+            val item = snapshot[id]
             if (!RecordingRetentionPolicy.savedEligible(item.startedAt, item.favorite, days, nowMs)) {
                 false
             } else synchronized(metadataLock) {

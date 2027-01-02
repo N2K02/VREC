@@ -20,3 +20,34 @@
 
 # Shizuku loads this class and invokes its no-argument constructor in the shell process.
 -keep class com.vrec.app.shizuku.ShizukuShellService { public <init>(); *; }
+
+# JNI resolves the native recording verifier by this exact name in minified APKs.
+-keep class com.vrec.app.recording.NativeOggVerifier {
+    native <methods>;
+}
+
+# Exact primitive JNI batch used by the on-device extractive summary ranker.
+-keep class com.vrec.app.transcript.NativeInsightRanker {
+    native <methods>;
+}
+
+# Exact local backup metadata structural preflight JNI binding.
+-keep class com.vrec.app.backup.NativeBackupMetadata {
+    native <methods>;
+}
+
+# Exact primitive JNI recording-library index binding, no strings or paths.
+-keep class com.vrec.app.ui.NativeRecordingLibraryIndex {
+    native <methods>;
+}
+
+
+# Exact primitive-only recording inventory and advisory retention JNI names.
+-keep class com.vrec.app.recording.NativeRecordingInventory {
+    native <methods>;
+}
+
+# Direct-buffer PCM processing uses exact JNI method names in release builds.
+-keep class com.vrec.app.transcript.NativePcmProcessing {
+    native <methods>;
+}

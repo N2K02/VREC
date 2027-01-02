@@ -42,6 +42,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
@@ -50,6 +53,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import dev.n2k02.theme.N2K02DashboardSearchField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BookmarkAdd
 import androidx.compose.material.icons.filled.Call
@@ -114,8 +118,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private enum class RecordingFilter { ALL, INCOMING, OUTGOING, VOIP, FAVORITES, SILENT }
-private enum class RecordingSort { NEWEST, OLDEST, LONGEST, LARGEST, NAME }
 private enum class TrashRequestKind { ONE, SELECTED, ALL }
 private data class TrashRequest(val kind: TrashRequestKind, val targets: List<Recording>)
 
@@ -150,10 +152,11 @@ fun RecordingsList() {
             if (cleaned > 0) RecordingStore.notifySaved()
         }
     }
-    var loadedRecordings by remember(context) { mutableStateOf<List<Recording>?>(null) }
+    var loadedIndex by remember(context) { mutableStateOf<RecordingLibraryIndex?>(null) }
     LaunchedEffect(context, tick, refresh, storeRevision) {
-        loadedRecordings = withContext(Dispatchers.IO) { RecordingStore.list(context) }
+        loadedIndex = withContext(Dispatchers.IO) { RecordingLibraryIndex(RecordingStore.list(context)) }
     }
+    val loadedRecordings = loadedIndex?.recordings
     val recordings = loadedRecordings.orEmpty()
     val transcripts = rememberTranscriptPreviews(recordings, rememberTranscriptTick())
     LaunchedEffect(loadedRecordings) {
@@ -298,10 +301,10 @@ fun RecordingsList() {
     var speed by rememberSaveable { mutableStateOf(1f) }
     val totalBytes = remember(loadedRecordings) { recordings.sumOf { it.sizeBytes } }
 
-    val visibleRecordings = remember(loadedRecordings, search, filter, sort, transcripts) {
+    val visibleRecordings = remember(loadedIndex, search, filter, sort, transcripts) {
         val q = search.trim()
-        recordings.filter { rec ->
-            val textMatch = q.isEmpty() || listOfNotNull(
+        loadedIndex?.visible(filter,sort) { rec ->
+            q.isEmpty() || listOfNotNull(
                 rec.peer, rec.phoneNumber, rec.contactName, rec.latestCallName,
                 rec.callNameHistory.joinToString(" "), rec.phoneNumbers.joinToString(" "), rec.countryCode, rec.simLabel, rec.carrier,
                 rec.notes, rec.sourceLabel,
@@ -309,25 +312,7 @@ fun RecordingsList() {
                 dateFmt.format(Date(rec.startedAt))
             ).any { it.contains(q, ignoreCase = true) } ||
                 (q.length >= 2 && transcripts[rec.file.name]?.searchable?.contains(q) == true)
-            textMatch && when (filter) {
-                RecordingFilter.ALL -> true
-                RecordingFilter.INCOMING ->
-                    RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.INCOMING
-                RecordingFilter.OUTGOING ->
-                    RecordingListLabels.flowDirection(rec.direction, rec.callFlowDirection) == CallDirection.OUTGOING
-                RecordingFilter.VOIP -> rec.direction == CallDirection.VOIP
-                RecordingFilter.FAVORITES -> rec.favorite
-                RecordingFilter.SILENT -> rec.silent
-            }
-        }.let { list ->
-            when (sort) {
-                RecordingSort.NEWEST -> list.sortedByDescending { it.startedAt }
-                RecordingSort.OLDEST -> list.sortedBy { it.startedAt }
-                RecordingSort.LONGEST -> list.sortedByDescending { it.durationMs }
-                RecordingSort.LARGEST -> list.sortedByDescending { it.sizeBytes }
-                RecordingSort.NAME -> list.sortedBy { it.displayName.lowercase(Locale.getDefault()) }
-            }
-        }
+        } ?: emptyList()
     }
     val visiblePaths = remember(visibleRecordings) {
         visibleRecordings.mapTo(mutableSetOf()) { it.file.absolutePath }
@@ -425,11 +410,11 @@ fun RecordingsList() {
                     )
                 }
             }
-            IconButton(onClick = { refresh++ }, modifier = Modifier.size(40.dp)) {
+            IconButton(onClick = { refresh++ }, modifier = Modifier.size(48.dp)) {
                 Icon(Icons.Filled.Refresh, contentDescription = "Refresh recordings")
             }
             Box {
-                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = { overflowOpen = true }, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "More recording options")
                 }
                 DropdownMenu(expanded = overflowOpen, onDismissRequest = { overflowOpen = false }) {
@@ -502,18 +487,14 @@ fun RecordingsList() {
 
     if (transcriptOffer && recordings.isNotEmpty()) TranscriptOffer { transcriptOffer = false }
     if (recordings.isNotEmpty()) {
-        OutlinedTextField(value = search, onValueChange = {
-            if (search != it) selectedPaths = emptySet()
-            search = it
-        }, modifier = Modifier.fillMaxWidth(),
-            singleLine = true, shape = RoundedCornerShape(24.dp),
-            label = { Text(maxLines = 1, overflow = TextOverflow.Ellipsis, text = if (transcripts.isEmpty()) "Search caller, number, note…" else "Search names, notes, words…") },
-            leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-            trailingIcon = {
-                if (search.isNotEmpty()) IconButton(onClick = { search = ""; selectedPaths = emptySet() }) {
-                    Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                }
-            })
+        N2K02DashboardSearchField(
+            value = search,
+            onValueChange = {
+                if (search != it) selectedPaths = emptySet()
+                search = it
+            },
+            label = if (transcripts.isEmpty()) "Search caller, number, note…" else "Search names, notes, words…",
+        )
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -863,6 +844,7 @@ private fun RecentlyDeletedRecordings(onBack: () -> Unit) {
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RecordingRow(
     rec: Recording, active: Boolean, playing: Boolean, progress: Float, positionMs: Long,
@@ -920,7 +902,7 @@ private fun RecordingRow(
         shape = RoundedCornerShape(24.dp),
         colors = CardDefaults.cardColors(
             containerColor = when {
-                active -> if (dark) HomePanelStyle.darkActiveColor
+                active -> if (dark) HomePanelStyle.color(highlight = true)
                     else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                 else -> HomePanelStyle.color()
             },
@@ -947,17 +929,14 @@ private fun RecordingRow(
                                 else if (active) "Resume recording" else "Play recording")
                     }
                 }
-                Column(Modifier.weight(1f).clickable { if (selectionMode) onSelect() else onOpen() },
+                Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable { if (selectionMode) onSelect() else onOpen() },
                     verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
                     ) {
                         Text(
                             dateFmt.format(Date(rec.startedAt)),
-                            modifier = Modifier.weight(1f, fill = false),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -971,7 +950,7 @@ private fun RecordingRow(
                         }
                     }
                     Text(displayedContact, style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
                 if (!selectionMode) {
                     IconButton(onClick = onShare) {
